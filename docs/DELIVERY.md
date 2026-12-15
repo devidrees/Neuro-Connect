@@ -1,0 +1,51 @@
+# Delivery report
+
+Date: 16 December 2026 (Asia/Calcutta).
+
+## Deployment and repository
+
+- Workspace: C:/Users/devid/Desktop/Neuro-Connect.
+- Branch: deployment-production.
+- Live URL: unavailable; no successful public deployment is claimed.
+- Pull request: pending publication after final checks.
+- Architecture: one Render Free Node service, with MongoDB Atlas Free for durable data and upload bytes. Netlify is not required.
+
+GitHub CLI is authenticated with repository write access, and the Netlify connector reports a Free team. Render is not connected through an available authenticated tool; browser automation fails to launch with CreateProcessSecurityEnvironment HRESULT 0x8007000F. No RENDER_API_KEY, MONGODB_URI or GEMINI_API_KEY is configured in the process, and no application server/client .env files were present. Existing exposed keys were not reused. These conditions block a complete verified live deployment. No paid service, trial or purchase was enabled.
+
+## Findings and fixes
+
+- Replaced hardcoded database credentials, JWT secrets and browser Gemini calls with server-side environment configuration and a bounded, rate-limited AI proxy.
+- Blocked public admin registration, normalized login emails, checked account state and protected doctor actions behind administrator approval.
+- Restricted user profiles, counseling lists, chat history, room membership, sends, typing events and private downloads to their intended users.
+- Redacted anonymous student identity in doctor-facing session, message and typing payloads.
+- Replaced ephemeral and publicly served upload paths with authenticated MongoDB storage, type/size/signature checks and browser blob downloads.
+- Fixed the malformed sessions URL, refresh-time user ID inconsistency, hardcoded socket/media origins, reconnect room membership and doctor approval losing its chat-room ID.
+- Added single-origin production SPA routing, health/readiness checks, runtime port configuration, production origin rules and graceful shutdown.
+- Replaced destructive seeded accounts with non-destructive administrator bootstrap.
+- Replaced invented administrator activity, growth, uptime, storage and backup figures with recorded statistics or an explicit unavailable label.
+- Updated vulnerable dependencies, adjusted Mongoose hooks, repaired the lint configuration and added reproducible workflow tests.
+- Rewrote setup documentation, preserved all original README screenshots, Images assets, original authorship and root licensing, and stopped tracking runtime uploads.
+
+## Verification
+
+Backend integration suite: 13 tests passed against disposable MongoDB 7.0.24, including HTTP authentication, student/doctor/admin workflows, file authorization, anonymous messages, WebSocket and polling chat, account revocation and mocked AI provider behavior.
+
+Production build and ESLint passed. Frontend and backend full npm audits both returned zero vulnerabilities after dependency updates.
+
+The production browser suite passed all 16 checks in isolated Chrome sessions: home page, doctor registration, private document download, admin approval and health display, approved-doctor login, student registration and reload, booking, doctor approval, two-browser real-time text chat, protected image rendering, protected file download, chat history and room rejoin after reload, student admin-route denial, AI missing-key fallback, mobile viewport fit and absence of browser JavaScript errors. Earlier browser failures exposed real session approval and media integration defects; these were fixed and the complete suite was rerun successfully.
+
+All 10 original README image references and every Images asset are preserved. No historical upload or real counseling data was used in tests.
+
+Live Atlas connectivity, live Gemini replies and public Render routing/WebSockets have not been tested because fresh credentials and Render access are unavailable. The isolated tests do not establish that those external services are configured.
+
+## Required owner actions
+
+1. Rotate or revoke exposed database, Gemini and seeded-account credentials; use a fresh JWT secret. Review historical file exposure as described in SECURITY.md.
+2. Connect Render, configure a fresh Atlas Free database user and network allowlist, and provide a fresh Gemini free-quota key and supported model with billing disabled.
+3. Create the Render Blueprint from render.yaml on deployment-production and verify Free before deployment. Bootstrap the first administrator locally against the new database.
+4. Exercise the public workflows with synthetic accounts, then add the verified application URL directly under the README title.
+5. Review and merge the pull request when satisfied. Nothing was merged or force-pushed.
+
+## Remaining limits
+
+Render Free can sleep, cold-start and exhaust included quotas. MongoDB-stored attachments consume the Atlas Free storage budget. No live availability or clinical compliance is guaranteed. Old database records and disk uploads have not been migrated; a fresh portfolio database is the recommended starting point. Original historical credentials and files remain in existing Git history until the owner handles rotation and any approved cleanup.

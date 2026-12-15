@@ -1,23 +1,96 @@
-# 🧠 Neuro Connect
+# Neuro Connect
 
-A web platform that enables **students**, **doctors**, and **admins** to collaborate for mental-health support. Students create counseling sessions (anonymous optional), doctors manage and respond, and admins verify doctors and monitor platform activity. Includes **real-time chat** and a **community posts** module.
+Live application: deployment pending — no verified public URL is available.
 
----
+Neuro Connect is a student counseling application with student, doctor and administrator workflows. It combines appointment requests, private session chat, community posts and a Gemini-powered wellness companion.
 
-## 🚀 Features
+## Features
 
-- 👩‍🎓 **Student**: create/manage sessions; secure chat with the assigned doctor; interact with posts  
-- 🧑‍⚕️ **Doctor**: review/approve sessions; respond and add notes; publish awareness posts  
-- 🛡️ **Admin**: verify doctors, list users, view system stats  
-- 💬 **Real-time chat** (Socket.io) within each session  
-- 🕶️ **Anonymous sessions** with alias for students  
-- 📰 **Posts**: doctors share tips/articles; users like/comment  
+- Students browse approved doctors, request appointments and choose an anonymous session alias.
+- Doctors review requests, chat with assigned students and publish posts with images.
+- Administrators review private qualification documents, approve doctors and view recorded platform statistics.
+- Session participants exchange real-time messages and authenticated attachments.
+- The AI companion retains recent conversation context and offers educational support through a server-side Gemini proxy. It does not replace professional care.
 
----
+## Technology and architecture
 
-## 📸 Screenshots
+React 18, Vite, Tailwind CSS, React Router and Axios form the client. Node.js, Express, Mongoose, JWT, bcrypt, Multer and Socket.IO form the backend. MongoDB stores accounts, sessions, posts, messages and upload bytes.
 
-<!-- Images are stored in the local "Images" folder beside this README. -->
+A single Node process serves the built React application, REST API and Socket.IO endpoint. API middleware authenticates JWTs and checks roles; routes enforce session membership and doctor approval. Anonymous student identity is redacted from doctor-facing session, message and typing payloads. Attachments are served through authenticated API requests rather than a public upload directory.
+
+```text
+Neuro-Connect/
+  App/Neuro-Connect-Code/
+    client/                 React application and Vite configuration
+    server/                 Express routes, models, Socket.IO and tests
+    test/browser.mjs        Production browser workflow checks
+    package.json            Client dependencies and scripts
+  docs/                     Security and delivery notes
+  Images/                   Original application screenshots
+  render.yaml               Single-service free Render configuration
+```
+
+## Local setup
+
+Use Node.js 22.22 or later in the Node 22 line, npm, and a local MongoDB instance or a fresh MongoDB Atlas Free cluster. From PowerShell:
+
+```powershell
+git clone https://github.com/devidrees/Neuro-Connect.git "$env:USERPROFILE\Desktop\Neuro-Connect"
+Set-Location "$env:USERPROFILE\Desktop\Neuro-Connect"
+git switch deployment-production
+npm run install:app
+Copy-Item App/Neuro-Connect-Code/server/.env.example App/Neuro-Connect-Code/server/.env
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+Set MONGODB_URI and paste the generated value into JWT_SECRET in the ignored server/.env file. Supply a fresh Gemini key and an available free model if AI replies are needed. Then run the backend and frontend in separate terminals:
+
+```powershell
+npm run server --prefix App/Neuro-Connect-Code
+npm run dev --prefix App/Neuro-Connect-Code
+```
+
+Open http://localhost:5173. Vite proxies API and Socket.IO requests to port 8000. For a production-style local run, use npm run build followed by npm start at the repository root, then open http://localhost:8000.
+
+To create the first administrator, set ADMIN_EMAIL and a unique ADMIN_PASSWORD of at least 12 characters in server/.env, then run npm run seed --prefix App/Neuro-Connect-Code/server. This only creates a new administrator and refuses to overwrite an account. Remove ADMIN_PASSWORD afterward. Register doctors through the UI and approve them through the administrator panel; public registration cannot create an administrator.
+
+## Environment variables
+
+| Variable | Location | Purpose |
+| --- | --- | --- |
+| MONGODB_URI | Server only | Required database connection; use a fresh database credential. |
+| JWT_SECRET | Server only | Required random signing secret, at least 32 characters. |
+| PORT | Server | HTTP and Socket.IO port; defaults to 8000 locally. Render supplies it. |
+| NODE_ENV | Server | Set to production on Render. |
+| CLIENT_URL | Server | Optional comma-separated exact allowed origins. Render's own URL is allowed automatically. |
+| GEMINI_API_KEY, GEMINI_MODEL | Server only | Fresh key and currently available model. Missing configuration returns HTTP 503 without exposing secrets. |
+| ADMIN_NAME, ADMIN_EMAIL, ADMIN_PASSWORD | Server only | One-time administrator bootstrap; remove the password after use. |
+| VITE_API_BASE_URL, VITE_SOCKET_URL | Client build | Optional backend origins for a split deployment. Leave blank for the recommended single service. |
+| DEV_API_TARGET | Vite development server | Optional local proxy target; defaults to http://127.0.0.1:8000. |
+
+Never place a secret in a VITE_ variable: client build variables are public. See the server and client .env.example files for templates.
+
+## Free deployment
+
+Use the root [render.yaml](render.yaml) to create one **Free** Render web service from the deployment-production branch. The build installs locked dependencies and builds the client; the server hosts client routes, API requests and WebSockets on the same origin. Netlify is unnecessary for this architecture.
+
+1. Create or select an Atlas **Free** cluster and a new database user restricted to the application database. Allow the Render service's documented outbound IP ranges in Atlas Network Access.
+2. In Render, create a Blueprint from this repository and branch. Verify plan: free; do not add disks, paid databases, trials or billing upgrades.
+3. Supply MONGODB_URI, GEMINI_API_KEY and GEMINI_MODEL as server environment values. Render generates JWT_SECRET. Use Gemini credentials from a project with billing disabled and confirm the chosen model has a free quota.
+4. Deploy and confirm /api/health reports database: connected. Create the administrator by running the bootstrap locally against the new database using the same ignored server environment; do not publish a bootstrap endpoint.
+5. Verify registration, doctor approval, booking, two-user chat and private downloads on the public URL. Only then replace the deployment-pending line below the title with the verified live link.
+
+Render Free services sleep when idle and lose local filesystem changes. Uploads therefore live in MongoDB, with a 10 MiB per-file limit. Database capacity and free service quotas still constrain usage. See [Render Free limits](https://render.com/docs/free), [Blueprint reference](https://render.com/docs/blueprint-spec) and [Atlas Free limits](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/). This setup is intended for a portfolio demonstration using synthetic data.
+
+## Verification and security
+
+Run npm run build, npm run lint and npm test from the repository root. Backend tests create an isolated disposable MongoDB database and exercise authentication, role checks, appointments, anonymity, private uploads, WebSocket and polling transports. AI provider responses are mocked; live Gemini access requires a fresh key.
+
+For browser checks, run npm run test:browser --prefix App/Neuro-Connect-Code after building. Tests use installed Chrome on Windows; on Linux install the Playwright Chromium browser first. The test database contains synthetic accounts and files only. The first test run may download a MongoDB test binary; MONGOMS_SYSTEM_BINARY can point to an existing compatible executable.
+
+Read [SECURITY.md](SECURITY.md) for required credential rotation and historical exposure, and [docs/DELIVERY.md](docs/DELIVERY.md) for verified results and deployment blockers. Existing deployment credentials and old uploaded files have not been used for testing.
+
+## Screenshots
 
 <p align="center">
   <img src="Images/Home%20page.png" alt="Home page" width="49%" />
@@ -40,267 +113,10 @@ A web platform that enables **students**, **doctors**, and **admins** to collabo
   <img src="Images/doc%20ver%201.png" alt="Doctor verification 1" width="49%" />
 </p>
 
-
----
-
-## 🧩 Tech Stack
-
-| Frontend | Backend | Real-Time | Database | Auth | ODM |
-|---|---|---|---|---|---|
-| React.js | Node.js + Express | Socket.io | MongoDB | JWT + bcrypt | Mongoose |
-
----
-
-## 📐 Architecture (4-Layer)
-
-- **Presentation**: React SPA (role-aware dashboards, forms, chat UI)  
-- **API/Interface**: Express controllers + Socket.io gateway (REST + WebSocket edge)  
-- **Application/Domain**: services and policies (RBAC, session status, anonymity)  
-- **Data/Infrastructure**: Mongoose models, repositories, adapters (MongoDB)  
-
----
-
-## 📁 Repository Layout
-
-> GitHub path: **`Neuro-Connect/App/Neuro-Connect-Code`**
-
-# 📁 Repository Layout
-
-```bash
-Neuro-Connect/
-└─ App/
-└─ Neuro-Connect-Code/
-├─ frontend/ # React SPA
-│ └─ src/...
-├─ backend/ # Express + Socket.io
-│ ├─ models/ # Mongoose schemas
-│ ├─ repositories/ # DB access
-│ ├─ services/ # Use-cases
-│ ├─ controllers/ # Express controllers
-│ ├─ routes/ # REST route definitions
-│ ├─ ws/ # Socket.io handlers
-│ ├─ middlewares/ # auth.jwt, rbac.guard, validate
-│ ├─ config/ # env loader, constants
-│ └─ app.js / server.js
-├─ docs/ # Diagrams, notes
-└─ README.md
-```
-
-
----
-
-## 🛠️ Setup and Run Locally
-
-### 0) Prerequisites
-- **Node.js** ≥ 18 and npm  
-- **MongoDB** (local `mongod` or Atlas cluster)
-
----
-
-### 1) Clone the repo
-```bash
-git clone https://github.com/<your-org-or-user>/Neuro-Connect.git
-cd Neuro-Connect/App/Neuro-Connect-Code
-```
-
-## 🛠️ Setup and Run Locally
-
-### 0) Prerequisites
-- **Node.js** ≥ 18 and npm  
-- **MongoDB** (local `mongod` or Atlas cluster)
-
----
-
-### 1) Clone the repo
-```bash
-git clone https://github.com/<your-org-or-user>/Neuro-Connect.git
-cd Neuro-Connect/App/Neuro-Connect-Code
-```
-
-### 2) Environment Variables
-
-Create a file named .env inside the backend/ folder:
-
-### Server
-```bash
-PORT=5000
-NODE_ENV=development
-CLIENT_URL=http://localhost:5173   # must match frontend dev server
-```
-
-### Auth
-```bash
-JWT_SECRET=supersecret_replace_me
-JWT_EXPIRES=1d
-```
-
-### Database
-```bash
-MONGO_URI=mongodb://127.0.0.1:27017/neuro_connect
-```
-
-Create a file named .env inside the frontend/ folder:
-```
-VITE_API_BASE_URL=http://localhost:5000
-VITE_SOCKET_URL=http://localhost:5000
-```
-
-### 3) Install Dependencies
-
-Run npm install separately for backend and frontend:
-
-# Install backend deps
-```bash
-cd server
-npm install
-```
-
-# Install frontend deps
-```bash
-cd ../frontend
-npm install
-```
-
-
-### 4) Seed Initial Data
-
-Inside server/, create a script seed.js:
-```bash
-import mongoose from "mongoose";
-import bcrypt from "bcryptjs";
-import User from "./models/User.js";
-import Session from "./models/Session.js";
-
-const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/neuro_connect";
-
-async function runSeed() {
-  await mongoose.connect(MONGO_URI);
-
-  // Clear old data
-  await User.deleteMany({});
-  await Session.deleteMany({});
-
-  // Passwords
-  const passwordHash = await bcrypt.hash("password123", 10);
-
-  // Create users
-  const admin = await User.create({
-    name: "Admin One",
-    email: "admin@example.com",
-    password: passwordHash,
-    role: "admin",
-    isActive: true
-  });
-
-  const doctor = await User.create({
-    name: "Dr. Mira",
-    email: "doctor@example.com",
-    password: passwordHash,
-    role: "doctor",
-    specialization: "Psychiatry",
-    qualifications: "MBBS, MD",
-    experience: 6,
-    licenseNumber: "LIC-12345",
-    verificationStatus: "approved",
-    isActive: true,
-    verifiedBy: admin._id,
-    verificationDate: new Date()
-  });
-
-  const student = await User.create({
-    name: "Student One",
-    email: "student@example.com",
-    password: passwordHash,
-    role: "student",
-    isActive: true
-  });
-
-  // Simulate session booking
-  await Session.create({
-    student: student._id,
-    doctor: doctor._id,
-    title: "Exam stress",
-    description: "Need help preparing for exams",
-    preferredDateTime: new Date(Date.now() + 86400000), // tomorrow
-    status: "pending",
-    isAnonymous: false,
-    chatRoom: "room1"
-  });
-
-  console.log("✅ Seed data inserted: admin, doctor, student, and a pending session");
-  process.exit();
-}
-
-runSeed();
-```
-
-Add this script to backend/package.json:
-```bash
-"scripts": {
-  "seed": "node seed.js"
-}
-```
-
-Run it after starting Mongo:
-
-```bash
-cd server
-npm run seed
-```
-
-
-### 5) Run the Project
-
-Open two terminals:
-
-Terminal A – Backend
-
-```bash
-cd server
-npm run dev   # runs Express + Socket.io on port 5000
-```
-
-Terminal B – Frontend
-```bash
-cd frontend
-npm run dev   # runs React dev server (usually http://localhost:5173)
-```
-
-Now open http://localhost:5173 in your browser.
-
-
-## 🧱 Role Matrix (essentials)
-
-
-| Action                     | Student | Doctor | Admin |
-|---|---|---|---|
-| Create session             |   ✅     |   ❌    |  ❌   |
-| Update session status      |   ❌     |   ✅    |  ❌   |
-| Chat in assigned session   |   ✅     |   ✅    |  ❌   |
-| Create post                |   ❌     |   ✅    |  ❌   |
-| Verify doctor              |   ❌     |   ❌    |  ✅   |
-| View stats/users           |   ❌     |   ❌    |  ✅   |
-
-
-## 🛡️ Security Notes
-
-Passwords hashed with bcrypt before storage
-JWT-based authentication for all protected routes
-Role-based access enforced in services and controllers
-Environment variables in .env, never commit them
-Use HTTPS and secure JWT secrets in production
-
-
-## 📄 License
-
-This project is under active development. All rights reserved.
-Use, distribution, or modification without permission is prohibited.
+## Authorship and license
 
 © 2025 Mohammad Idrees Bhat
 
+All rights reserved. Use, distribution, or modification without permission is prohibited.
 
-## 📬 Contact
-
-Questions or collaboration: dev.idrees@gmail.com
-
-
+Contact: dev.idrees@gmail.com
