@@ -5,9 +5,9 @@ Date: 16 December 2026 (Asia/Calcutta).
 ## Deployment and repository
 
 - Workspace: C:/Users/devid/Desktop/Neuro-Connect.
-- Branch: deployment-production.
+- Branch: [deployment-production](https://github.com/devidrees/Neuro-Connect/tree/deployment-production).
 - Live URL: unavailable; no successful public deployment is claimed.
-- Pull request: pending publication after final checks.
+- Pull request: [#2 — Secure Neuro Connect and prepare free Render deployment](https://github.com/devidrees/Neuro-Connect/pull/2).
 - Architecture: one Render Free Node service, with MongoDB Atlas Free for durable data and upload bytes. Netlify is not required.
 
 GitHub CLI is authenticated with repository write access, and the Netlify connector reports a Free team. Render is not connected through an available authenticated tool; browser automation fails to launch with CreateProcessSecurityEnvironment HRESULT 0x8007000F. No RENDER_API_KEY, MONGODB_URI or GEMINI_API_KEY is configured in the process, and no application server/client .env files were present. Existing exposed keys were not reused. These conditions block a complete verified live deployment. No paid service, trial or purchase was enabled.
@@ -30,7 +30,7 @@ GitHub CLI is authenticated with repository write access, and the Netlify connec
 
 Backend integration suite: 13 tests passed against disposable MongoDB 7.0.24, including HTTP authentication, student/doctor/admin workflows, file authorization, anonymous messages, WebSocket and polling chat, account revocation and mocked AI provider behavior.
 
-Production build and ESLint passed. Frontend and backend full npm audits both returned zero vulnerabilities after dependency updates.
+Production build and ESLint passed. Frontend and backend full npm audits both returned zero vulnerabilities after dependency updates. The complete verification workflow also passed on Linux in [GitHub Actions](https://github.com/devidrees/Neuro-Connect/actions/runs/49623877893), including clean dependency installation, build, lint, all backend tests, all browser checks and both audits.
 
 The production browser suite passed all 16 checks in isolated Chrome sessions: home page, doctor registration, private document download, admin approval and health display, approved-doctor login, student registration and reload, booking, doctor approval, two-browser real-time text chat, protected image rendering, protected file download, chat history and room rejoin after reload, student admin-route denial, AI missing-key fallback, mobile viewport fit and absence of browser JavaScript errors. Earlier browser failures exposed real session approval and media integration defects; these were fixed and the complete suite was rerun successfully.
 
