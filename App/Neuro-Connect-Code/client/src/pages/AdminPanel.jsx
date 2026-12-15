@@ -28,7 +28,8 @@ import {
   Filter,
   Search
 } from 'lucide-react';
-import axios from 'axios';
+import axios from '../api';
+import { PrivateLink } from '../components/PrivateFile';
 
 const AdminPanel = () => {
   const [stats, setStats] = useState({});
@@ -62,51 +63,9 @@ const AdminPanel = () => {
       setAllDoctors(doctorsResponse.data);
       setAllUsers(usersResponse.data);
       
-      // Generate mock recent activity data
-      setRecentActivity([
-        {
-          id: 1,
-          type: 'doctor_verified',
-          user: 'Dr. Sarah Johnson',
-          action: 'was verified and activated',
-          timestamp: new Date(Date.now() - 2 * 60 * 60 * 1000),
-          icon: UserCheck
-        },
-        {
-          id: 2,
-          type: 'new_registration',
-          user: 'Dr. Michael Chen',
-          action: 'registered and awaiting verification',
-          timestamp: new Date(Date.now() - 4 * 60 * 60 * 1000),
-          icon: UserX
-        },
-        {
-          id: 3,
-          type: 'session_created',
-          user: 'Alex Smith',
-          action: 'created a new therapy session',
-          timestamp: new Date(Date.now() - 6 * 60 * 60 * 1000),
-          icon: Calendar
-        },
-        {
-          id: 4,
-          type: 'message_sent',
-          user: 'Dr. Emily Rodriguez',
-          action: 'sent a message in session',
-          timestamp: new Date(Date.now() - 8 * 60 * 60 * 1000),
-          icon: MessageCircle
-        }
-      ]);
-
-      // Mock system health data
-      setSystemHealth({
-        database: 'healthy',
-        api: 'healthy',
-        socket: 'healthy',
-        storage: '85%',
-        uptime: '99.9%',
-        lastBackup: new Date(Date.now() - 24 * 60 * 60 * 1000)
-      });
+      setRecentActivity(usersResponse.data.slice(0, 10).map(person => ({id:person._id,type:'new_registration',user:person.name,action:'registered',timestamp:new Date(person.createdAt),icon:Users})));
+      const health = await axios.get('/api/admin/health');
+      setSystemHealth(health.data);
     } catch (error) {
       console.error('Failed to fetch admin data:', error);
     } finally {
@@ -235,7 +194,7 @@ const AdminPanel = () => {
                   <div className="ml-4">
                     <p className="text-sm text-gray-600">Total Users</p>
                     <p className="text-2xl font-bold text-gray-900">{stats.totalUsers || 0}</p>
-                    <p className="text-xs text-green-600">+12% from last month</p>
+                    <p className="text-xs text-green-600">Growth is not measured</p>
                   </div>
                 </div>
               </div>
@@ -248,7 +207,7 @@ const AdminPanel = () => {
                   <div className="ml-4">
                     <p className="text-sm text-gray-600">Students</p>
                     <p className="text-2xl font-bold text-gray-900">{stats.totalStudents || 0}</p>
-                    <p className="text-xs text-green-600">+8% from last month</p>
+                    <p className="text-xs text-green-600">Growth is not measured</p>
                   </div>
                 </div>
               </div>
@@ -261,7 +220,7 @@ const AdminPanel = () => {
                   <div className="ml-4">
                     <p className="text-sm text-gray-600">Active Doctors</p>
                     <p className="text-2xl font-bold text-gray-900">{stats.activeDoctors || 0}</p>
-                    <p className="text-xs text-green-600">+15% from last month</p>
+                    <p className="text-xs text-green-600">Growth is not measured</p>
                   </div>
                 </div>
               </div>
@@ -291,19 +250,19 @@ const AdminPanel = () => {
                 <div className="space-y-4">
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">New registrations this week</span>
-                    <span className="text-sm font-medium text-gray-900">24</span>
+                    <span className="text-sm font-medium text-gray-900">{stats.registrationsThisWeek ?? 0}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">Active sessions today</span>
-                    <span className="text-sm font-medium text-gray-900">156</span>
+                    <span className="text-sm font-medium text-gray-900">{stats.activeSessionsToday ?? 0}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">Messages sent today</span>
-                    <span className="text-sm font-medium text-gray-900">1,247</span>
+                    <span className="text-sm font-medium text-gray-900">{stats.messagesToday ?? 0}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">File uploads today</span>
-                    <span className="text-sm font-medium text-gray-900">89</span>
+                    <span className="text-sm font-medium text-gray-900">{stats.uploadsToday ?? 0}</span>
                   </div>
                 </div>
               </div>
@@ -320,7 +279,7 @@ const AdminPanel = () => {
                       <div className="w-3 h-3 bg-blue-500 rounded-full"></div>
                       <span className="text-sm text-gray-700">Peak usage time</span>
                     </div>
-                    <span className="text-sm font-medium text-gray-900">2:00 PM - 6:00 PM</span>
+                    <span className="text-sm font-medium text-gray-900">Not measured</span>
                   </div>
                   
                   <div className="flex items-center justify-between p-3 bg-green-50 rounded-lg">
@@ -328,7 +287,7 @@ const AdminPanel = () => {
                       <div className="w-3 h-3 bg-green-500 rounded-full"></div>
                       <span className="text-sm text-gray-700">Most active day</span>
                     </div>
-                    <span className="text-sm font-medium text-gray-900">Wednesday</span>
+                    <span className="text-sm font-medium text-gray-900">Not measured</span>
                   </div>
                   
                   <div className="flex items-center justify-between p-3 bg-purple-50 rounded-lg">
@@ -336,7 +295,7 @@ const AdminPanel = () => {
                       <div className="w-3 h-3 bg-purple-500 rounded-full"></div>
                       <span className="text-sm text-gray-700">Popular specialization</span>
                     </div>
-                    <span className="text-sm font-medium text-gray-900">Clinical Psychology</span>
+                    <span className="text-sm font-medium text-gray-900">Not measured</span>
                   </div>
                   
                   <div className="flex items-center justify-between p-3 bg-orange-50 rounded-lg">
@@ -344,7 +303,7 @@ const AdminPanel = () => {
                       <div className="w-3 h-3 bg-orange-500 rounded-full"></div>
                       <span className="text-sm text-gray-700">Avg. session duration</span>
                     </div>
-                    <span className="text-sm font-medium text-gray-900">45 minutes</span>
+                    <span className="text-sm font-medium text-gray-900">Not measured</span>
                   </div>
                 </div>
               </div>
@@ -393,14 +352,13 @@ const AdminPanel = () => {
                               {doctor.documents.map((doc, index) => (
                                 <div key={index} className="flex items-center space-x-2">
                                   <FileText className="h-4 w-4 text-gray-400" />
-                                  <a
-                                    href={`http://localhost:8000/${doc.path}`}
+                                  <PrivateLink downloadName={doc.name} href={doc.path}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="text-sm text-blue-600 hover:text-blue-700 underline"
                                   >
                                     {doc.name}
-                                  </a>
+                                  </PrivateLink>
                                 </div>
                               ))}
                             </div>
@@ -719,7 +677,7 @@ const AdminPanel = () => {
                     <span className="text-sm font-medium text-gray-900">{systemHealth.storage}</span>
                   </div>
                   <div className="w-full bg-gray-200 rounded-full h-2">
-                    <div className="bg-emerald-600 h-2 rounded-full" style={{ width: '85%' }}></div>
+                    <div className="bg-emerald-600 h-2 rounded-full" style={{ width: '0%' }}></div>
                   </div>
                   
                   <div className="flex justify-between items-center">
@@ -730,7 +688,7 @@ const AdminPanel = () => {
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-gray-600">Last Backup</span>
                     <span className="text-sm font-medium text-gray-900">
-                      {systemHealth.lastBackup.toLocaleDateString()}
+                      {systemHealth.lastBackup ? new Date(systemHealth.lastBackup).toLocaleDateString() : 'Not configured'}
                     </span>
                   </div>
                 </div>
@@ -740,22 +698,22 @@ const AdminPanel = () => {
                   <div className="space-y-3">
                     <div className="flex items-center space-x-3 p-3 bg-green-50 rounded-lg border border-green-200">
                       <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                      <span className="text-sm text-green-700">All systems operational</span>
+                      <span className="text-sm text-green-700">API status reflects the last check</span>
                     </div>
                     
                     <div className="flex items-center space-x-3 p-3 bg-yellow-50 rounded-lg border border-yellow-200">
                       <div className="w-2 h-2 bg-yellow-500 rounded-full"></div>
-                      <span className="text-sm text-yellow-700">Storage usage approaching limit</span>
+                      <span className="text-sm text-yellow-700">Storage monitoring is not configured</span>
                     </div>
                     
                     <div className="flex items-center space-x-3 p-3 bg-blue-50 rounded-lg border border-blue-200">
                       <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                      <span className="text-sm text-blue-700">Scheduled maintenance in 2 days</span>
+                      <span className="text-sm text-blue-700">No maintenance schedule is configured</span>
                     </div>
                     
                     <div className="flex items-center space-x-3 p-3 bg-purple-50 rounded-lg border border-purple-200">
                       <div className="w-2 h-2 bg-purple-500 rounded-full"></div>
-                      <span className="text-sm text-purple-700">New security update available</span>
+                      <span className="text-sm text-purple-700">Review dependency advisories regularly</span>
                     </div>
                   </div>
                 </div>

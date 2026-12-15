@@ -1,124 +1,115 @@
-import Message from '../models/Message.js';
-import Session from '../models/Session.js';
-import jwt from 'jsonwebtoken';
-import User from '../models/User.js';
-
-const socketHandler = (io) => {
-  // Socket authentication middleware
+import Message from "../models/Message.js";
+import Session from "../models/Session.js";
+import { tokenUser } from "../middleware/auth.js";
+import { participant, messageView } from "../privacy.js";
+async function access(socket, id, approved = false) {
+  const user = await tokenUser(socket.handshake.auth.token);
+  if (
+    user.role === "doctor" &&
+    (!user.isActive || user.verificationStatus !== "approved")
+  )
+    throw new Error("Doctor verification required");
+  const session = await Session.findById(id);
+  if (
+    !session ||
+    !participant(session, user._id) ||
+    (approved && session.status !== "approved")
+  )
+    throw new Error("Session unavailable or access denied");
+  socket.user = user;
+  return session;
+}
+export async function broadcast(io, messageId) {
+  const message = await Message.findById(messageId).populate(
+    "sender",
+    "name profileImage",
+  );
+  if (!message) return;
+  const session = await Session.findById(message.sessionId);
+  for (const socket of await io.in(String(session._id)).fetchSockets()) {
+    try {
+      await access(socket, session._id);
+      socket.emit("new-message", messageView(message, session, socket.user));
+    } catch {
+      socket.leave(String(session._id));
+    }
+  }
+}
+export default function socketHandler(io) {
   io.use(async (socket, next) => {
     try {
-      const token = socket.handshake.auth.token;
-      const decoded = jwt.verify(token, 'secret');
-      const user = await User.findById(decoded.id).select('-password');
-      
-      if (!user) {
-        return next(new Error('User not found'));
-      }
-      
-      socket.userId = user._id.toString();
-      socket.user = user;
+      socket.user = await tokenUser(socket.handshake.auth.token);
+      if (
+        socket.user.role === "doctor" &&
+        (!socket.user.isActive || socket.user.verificationStatus !== "approved")
+      )
+        throw new Error();
       next();
-    } catch (err) {
-      console.error('Socket authentication error:', err);
-      next(new Error('Authentication error'));
+    } catch {
+      next(new Error("Authentication required"));
     }
   });
-
-  io.on('connection', (socket) => {
-    console.log(`User connected: ${socket.user.name}`);
-
-    // Join session room
-    socket.on('join-session', async (sessionId) => {
+  io.on("connection", (socket) => {
+    let windowStart = Date.now(),
+      count = 0;
+    const safe = (fn) => async (data) => {
       try {
-        const session = await Session.findById(sessionId);
-        
-        if (!session) {
-          socket.emit('error', { message: 'Session not found' });
-          return;
+        if (Date.now() - windowStart > 60000) {
+          count = 0;
+          windowStart = Date.now();
         }
-
-        // Check if user is part of this session
-        if (session.student.toString() !== socket.userId && 
-            session.doctor.toString() !== socket.userId) {
-          socket.emit('error', { message: 'Access denied' });
-          return;
-        }
-
-        socket.join(sessionId);
-        socket.emit('joined-session', { sessionId });
-      } catch (error) {
-        socket.emit('error', { message: 'Failed to join session' });
-      }
-    });
-
-    // Handle new message
-    socket.on('send-message', async (data) => {
-      try {
-        const { sessionId, content, type = 'text' } = data;
-        
-        if (!content || !content.trim()) {
-          socket.emit('error', { message: 'Message content is required' });
-          return;
-        }
-        
-        const session = await Session.findById(sessionId);
-        
-        if (!session || session.status !== 'approved') {
-          socket.emit('error', { message: 'Session not found or not approved' });
-          return;
-        }
-
-        // Check if user is part of this session
-        if (session.student.toString() !== socket.userId && 
-            session.doctor.toString() !== socket.userId) {
-          socket.emit('error', { message: 'Access denied' });
-          return;
-        }
-
-        const message = new Message({
-          sessionId,
-          sender: socket.userId,
-          content: content.trim(),
-          type
+        if (++count > 120) throw new Error("Too many chat events");
+        await fn(data);
+      } catch {
+        socket.emit("error", {
+          message: "Session unavailable, invalid message, or access denied",
         });
-
-        await message.save();
-        console.log('Message saved:', message._id);
-
-        const populatedMessage = await Message.findById(message._id)
-          .populate('sender', 'name profileImage');
-
-        console.log('Broadcasting message to session:', sessionId);
-        // Send message to all users in the session room
-        io.to(sessionId).emit('new-message', populatedMessage);
-        
-        // Confirm message sent to sender
-        socket.emit('message-sent', populatedMessage);
-      } catch (error) {
-        console.error('Error sending message:', error);
-        socket.emit('error', { message: 'Failed to send message', error: error.message });
       }
-    });
-
-    // Handle typing indicators
-    socket.on('typing', (data) => {
-      socket.to(data.sessionId).emit('user-typing', {
-        userId: socket.userId,
-        userName: socket.user.name
-      });
-    });
-
-    socket.on('stop-typing', (data) => {
-      socket.to(data.sessionId).emit('user-stop-typing', {
-        userId: socket.userId
-      });
-    });
-
-    socket.on('disconnect', () => {
-      console.log(`User disconnected: ${socket.user.name}`);
-    });
+    };
+    socket.on(
+      "join-session",
+      safe(async (id) => {
+        await access(socket, id, true);
+        await socket.join(String(id));
+        socket.emit("joined-session", { sessionId: id });
+      }),
+    );
+    socket.on(
+      "send-message",
+      safe(async ({ sessionId, content, type = "text" } = {}) => {
+        const session = await access(socket, sessionId, true);
+        if (
+          type !== "text" ||
+          typeof content !== "string" ||
+          !content.trim() ||
+          content.length > 10000
+        )
+          throw new Error();
+        const message = await Message.create({
+          sessionId: session._id,
+          sender: socket.user._id,
+          content: content.trim(),
+          type: "text",
+        });
+        await broadcast(io, message._id);
+        socket.emit("message-sent", { _id: message._id });
+      }),
+    );
+    for (const event of ["typing", "stop-typing"])
+      socket.on(
+        event,
+        safe(async ({ sessionId } = {}) => {
+          const session = await access(socket, sessionId, true);
+          if (!socket.rooms.has(String(sessionId))) throw new Error();
+          const anonymous =
+            session.isAnonymous && socket.user.role === "student";
+          socket
+            .to(String(sessionId))
+            .emit(event === "typing" ? "user-typing" : "user-stop-typing", {
+              userId: anonymous ? "anonymous" : String(socket.user._id),
+              userName: anonymous ? session.anonymousName : socket.user.name,
+            });
+        }),
+      );
   });
-};
-
-export { socketHandler };
-export default socketHandler;
+}

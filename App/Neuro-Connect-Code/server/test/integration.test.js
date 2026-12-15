@@ -1,0 +1,655 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { randomBytes } from "node:crypto";
+import mongoose from "mongoose";
+import jwt from "jsonwebtoken";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import { io as connect } from "socket.io-client";
+import { createApplication } from "../app.js";
+import User from "../models/User.js";
+import Session from "../models/Session.js";
+import Message from "../models/Message.js";
+import Upload from "../models/Upload.js";
+import { validateConfig, allowOrigin } from "../config.js";
+let mongo,
+  server,
+  io,
+  base,
+  student,
+  doctor,
+  admin,
+  outsider,
+  session,
+  anonymous,
+  studentSocket,
+  doctorSocket;
+const password = "Synthetic-test-password!";
+const credentials = (role, email) => ({
+  name: "Synthetic " + role,
+  email,
+  password,
+  role,
+  ...(role === "doctor"
+    ? {
+        specialization: "Test specialty",
+        qualifications: "Test qualification",
+        experience: 0,
+        licenseNumber: "TEST-ONLY",
+      }
+    : {}),
+});
+async function api(
+  path,
+  { token, body, method = body ? "POST" : "GET", headers = {} } = {},
+) {
+  const form = body instanceof FormData;
+  const res = await fetch(base + path, {
+    method,
+    headers: {
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...(!form && body ? { "Content-Type": "application/json" } : {}),
+      ...headers,
+    },
+    body: body ? (form ? body : JSON.stringify(body)) : undefined,
+  });
+  const data = res.headers.get("content-type")?.includes("application/json")
+    ? await res.json()
+    : await res.text();
+  return { status: res.status, data, headers: res.headers };
+}
+const form = (fields, file, field = "file") => {
+  const data = new FormData();
+  for (const [k, v] of Object.entries(fields)) data.append(k, String(v));
+  if (file)
+    data.append(
+      field,
+      new Blob([file.content], { type: file.mime }),
+      file.name,
+    );
+  return data;
+};
+const wait = (socket, event) =>
+  new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      socket.off(event, done);
+      reject(new Error("Timed out: " + event));
+    }, 6000);
+    const done = (data) => {
+      clearTimeout(timeout);
+      resolve(data);
+    };
+    socket.once(event, done);
+  });
+async function socketFor(token, transports = ["websocket"]) {
+  const socket = connect(base, {
+    autoConnect: false,
+    auth: { token },
+    transports,
+    reconnection: false,
+  });
+  const connected = wait(socket, "connect");
+  socket.connect();
+  await connected;
+  return socket;
+}
+before(
+  async () => {
+    process.env.JWT_SECRET = randomBytes(48).toString("hex");
+    process.env.NODE_ENV = "production";
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_MODEL;
+    mongo = await MongoMemoryServer.create({
+      instance: { dbName: "neuro_connect_synthetic_tests" },
+    });
+    await mongoose.connect(mongo.getUri());
+    await Promise.all([
+      User.init(),
+      Session.init(),
+      Message.init(),
+      Upload.init(),
+    ]);
+    ({ server, io } = createApplication());
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = "http://127.0.0.1:" + server.address().port;
+    process.env.CLIENT_URL = base;
+    const user = await User.create({
+      ...credentials("admin", "admin@example.test"),
+      isActive: true,
+    });
+    admin = {
+      id: String(user._id),
+      token: jwt.sign({ id: user._id }, process.env.JWT_SECRET),
+    };
+  },
+  { timeout: 240000 },
+);
+after(async () => {
+  studentSocket?.disconnect();
+  doctorSocket?.disconnect();
+  if (io) await new Promise((r) => io.close(r));
+  await mongoose.disconnect();
+  await mongo?.stop();
+});
+test("production configuration fails closed and CORS rejects unlisted origins", () => {
+  assert.doesNotThrow(validateConfig);
+  const uri = process.env.MONGODB_URI,
+    secret = process.env.JWT_SECRET;
+  delete process.env.MONGODB_URI;
+  assert.throws(validateConfig, /MONGODB_URI/);
+  process.env.MONGODB_URI = uri;
+  process.env.JWT_SECRET = "short";
+  assert.throws(validateConfig, /JWT_SECRET/);
+  process.env.JWT_SECRET = secret;
+});
+// Set an isolated URI for config validation, never a real Atlas connection.
+process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/unused_synthetic_config";
+test("health, SPA deep links and API 404 routing", async () => {
+  assert.equal((await api("/api/health")).data.database, "connected");
+  const spa = await api("/sessions");
+  assert.equal(spa.status, 200);
+  assert.match(spa.data, /<div id="root">/);
+  assert.equal((await api("/api/missing")).status, 404);
+  assert.equal((await api("/uploads/chat/old-private-file.png")).status, 404);
+  assert.equal((await api("/api/auth/me")).status, 401);
+  assert.equal(
+    (
+      await api("/api/health", {
+        headers: { Origin: "https://untrusted.example" },
+      })
+    ).headers.get("access-control-allow-origin"),
+    null,
+  );
+  assert.equal(allowOrigin("https://untrusted.example"), false);
+});
+test("registration normalizes emails, hashes passwords and rejects admin escalation", async () => {
+  assert.equal(
+    (
+      await api("/api/auth/register", {
+        body: credentials("admin", "attacker@example.test"),
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await api("/api/auth/register", {
+        body: {
+          ...credentials("student", "weak@example.test"),
+          password: "short",
+        },
+      })
+    ).status,
+    400,
+  );
+  const result = await api("/api/auth/register", {
+    body: credentials("student", "  STUDENT@EXAMPLE.TEST  "),
+  });
+  assert.equal(result.status, 201);
+  student = { ...result.data.user, token: result.data.token };
+  const user = await User.findById(student.id);
+  assert.notEqual(user.password, password);
+  assert.equal(await user.comparePassword(password), true);
+  assert.equal(
+    (
+      await api("/api/auth/register", {
+        body: credentials("student", "student@example.test"),
+      })
+    ).status,
+    409,
+  );
+  const other = await api("/api/auth/register", {
+    body: credentials("student", "outsider@example.test"),
+  });
+  outsider = { ...other.data.user, token: other.data.token };
+  assert.equal(
+    (await api("/api/auth/login", { body: { email: { $ne: null }, password } }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (
+      await api("/api/auth/login", {
+        body: { email: "student@example.test", password: "incorrect" },
+      })
+    ).status,
+    401,
+  );
+  assert.equal(
+    (
+      await api("/api/auth/login", {
+        body: { email: "STUDENT@example.test", password },
+      })
+    ).status,
+    200,
+  );
+  const me = await api("/api/auth/me", { token: student.token });
+  assert.equal(me.data.id, student.id);
+  assert.equal(me.data.password, undefined);
+  const forged = jwt.sign({ id: student.id }, "old-public-secret");
+  assert.equal((await api("/api/auth/me", { token: forged })).status, 401);
+  const expired = jwt.sign({ id: student.id }, process.env.JWT_SECRET, {
+    expiresIn: -1,
+  });
+  assert.equal((await api("/api/auth/me", { token: expired })).status, 401);
+});
+test("doctor registration, private documents and admin verification", async () => {
+  const fields = credentials("doctor", "doctor@example.test");
+  const body = form(
+    fields,
+    {
+      name: "test-license.pdf",
+      mime: "application/pdf",
+      content: "%PDF-1.4 synthetic test document",
+    },
+    "documents",
+  );
+  const result = await api("/api/auth/register", { body });
+  assert.equal(result.status, 201);
+  doctor = { ...result.data.user, token: result.data.token };
+  const doc = result.data.user.documents[0].path;
+  assert.equal((await api(doc)).status, 401);
+  assert.equal((await api(doc, { token: student.token })).status, 403);
+  assert.equal((await api(doc, { token: admin.token })).status, 200);
+  assert.equal(
+    (await api("/api/auth/login", { body: { email: fields.email, password } }))
+      .status,
+    403,
+  );
+  assert.equal((await api("/api/posts", { token: doctor.token })).status, 403);
+  assert.equal(
+    (await api("/api/admin/users", { token: student.token })).status,
+    403,
+  );
+  assert.equal(
+    (
+      await api("/api/admin/doctors/" + doctor.id + "/verify", {
+        token: admin.token,
+        method: "PATCH",
+        body: { status: "admin" },
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await api("/api/admin/doctors/" + doctor.id + "/verify", {
+        token: admin.token,
+        method: "PATCH",
+        body: { status: "approved" },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await api("/api/auth/login", { body: { email: fields.email, password } }))
+      .status,
+    200,
+  );
+  const doctors = await api("/api/users/doctors", { token: student.token });
+  assert.equal(doctors.data.length, 1);
+  assert.equal(doctors.data[0].documents, undefined);
+  assert.equal(doctors.data[0].email, undefined);
+  assert.equal(doctors.data[0].licenseNumber, undefined);
+  assert.equal(
+    (await api("/api/users/" + student.id, { token: outsider.token })).status,
+    403,
+  );
+});
+test("multiple session requests, valid transitions and anonymous identity protection", async () => {
+  const details = {
+    doctorId: doctor.id,
+    title: "Synthetic test session",
+    description: "Synthetic content only",
+    preferredDateTime: new Date(Date.now() + 86400000).toISOString(),
+  };
+  assert.equal(
+    (
+      await api("/api/sessions", {
+        token: student.token,
+        body: { ...details, preferredDateTime: "invalid" },
+      })
+    ).status,
+    400,
+  );
+  const r = await api("/api/sessions", { token: student.token, body: details });
+  assert.equal(r.status, 201);
+  session = r.data.session;
+  const a = await api("/api/sessions", {
+    token: student.token,
+    body: { ...details, isAnonymous: true, anonymousName: "Test Alias" },
+  });
+  assert.equal(a.status, 201);
+  anonymous = a.data.session;
+  const d = await api("/api/sessions/my-sessions", { token: doctor.token });
+  const hidden = d.data.find((s) => s._id === anonymous._id);
+  assert.deepEqual(hidden.student, { _id: "anonymous", name: "Test Alias" });
+  assert.deepEqual(
+    (await api("/api/sessions/my-sessions", { token: admin.token })).data,
+    [],
+  );
+  for (const s of [session, anonymous])
+    assert.equal(
+      (
+        await api("/api/sessions/" + s._id + "/status", {
+          token: doctor.token,
+          method: "PATCH",
+          body: { status: "approved", doctorResponse: "Synthetic approval" },
+        })
+      ).status,
+      200,
+    );
+  assert.equal(
+    (
+      await api("/api/sessions/" + session._id + "/status", {
+        token: student.token,
+        method: "PATCH",
+        body: { status: "completed" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await api("/api/sessions/" + session._id + "/status", {
+        token: doctor.token,
+        method: "PATCH",
+        body: { status: "pending" },
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await api("/api/chat/" + session._id, { token: outsider.token })).status,
+    403,
+  );
+});
+test("an anonymous-only student profile cannot be retrieved by the doctor", async () => {
+  const r = await api("/api/sessions", {
+    token: outsider.token,
+    body: {
+      doctorId: doctor.id,
+      title: "Anonymous synthetic",
+      description: "Synthetic only",
+      isAnonymous: true,
+      preferredDateTime: new Date(Date.now() + 86400000).toISOString(),
+    },
+  });
+  assert.equal(r.status, 201);
+  assert.equal(
+    (await api("/api/users/" + outsider.id, { token: doctor.token })).status,
+    403,
+  );
+  assert.equal(
+    (await api("/api/users/" + student.id, { token: doctor.token })).status,
+    200,
+  );
+});
+test("real WebSocket chat persists messages and isolates other users", async () => {
+  const invalid = connect(base, {
+    autoConnect: false,
+    auth: { token: "invalid" },
+    transports: ["websocket"],
+    reconnection: false,
+  });
+  const denied = wait(invalid, "connect_error");
+  invalid.connect();
+  await denied;
+  invalid.disconnect();
+  studentSocket = await socketFor(student.token);
+  doctorSocket = await socketFor(doctor.token);
+  for (const socket of [studentSocket, doctorSocket]) {
+    const joined = wait(socket, "joined-session");
+    socket.emit("join-session", session._id);
+    await joined;
+  }
+  const received = wait(doctorSocket, "new-message");
+  studentSocket.emit("send-message", {
+    sessionId: session._id,
+    content: "Synthetic WebSocket message",
+  });
+  assert.equal((await received).content, "Synthetic WebSocket message");
+  const history = await api("/api/chat/" + session._id, {
+    token: doctor.token,
+  });
+  assert.equal(history.data.length, 1);
+  const other = await socketFor(outsider.token);
+  const error = wait(other, "error");
+  other.emit("join-session", session._id);
+  await error;
+  other.disconnect();
+  const typing = wait(doctorSocket, "user-typing");
+  studentSocket.emit("typing", { sessionId: session._id });
+  assert.equal((await typing).userName, student.name);
+});
+test("polling transport works and anonymous broadcasts redact names and IDs", async () => {
+  const socket = await socketFor(student.token, ["polling"]);
+  const joined = wait(socket, "joined-session");
+  socket.emit("join-session", anonymous._id);
+  await joined;
+  const doctorJoined = wait(doctorSocket, "joined-session");
+  doctorSocket.emit("join-session", anonymous._id);
+  await doctorJoined;
+  const received = wait(doctorSocket, "new-message");
+  socket.emit("send-message", {
+    sessionId: anonymous._id,
+    content: "Anonymous synthetic message",
+  });
+  assert.deepEqual((await received).sender, {
+    _id: "anonymous",
+    name: "Test Alias",
+  });
+  const history = await api("/api/chat/" + anonymous._id, {
+    token: doctor.token,
+  });
+  assert.equal(history.data[0].sender._id, "anonymous");
+  const typing = wait(doctorSocket, "user-typing");
+  socket.emit("typing", { sessionId: anonymous._id });
+  assert.equal((await typing).userName, "Test Alias");
+  socket.disconnect();
+});
+test("chat files are durable and require session membership before upload and download", async () => {
+  const before = await Upload.countDocuments();
+  const file = {
+    name: "synthetic.txt",
+    mime: "text/plain",
+    content: "Synthetic attachment only",
+  };
+  assert.equal(
+    (
+      await api("/api/chat/" + session._id + "/message", {
+        token: outsider.token,
+        body: form({ type: "file" }, file),
+      })
+    ).status,
+    403,
+  );
+  assert.equal(await Upload.countDocuments(), before);
+  const received = wait(doctorSocket, "new-message");
+  const sent = await api("/api/chat/" + session._id + "/message", {
+    token: student.token,
+    body: form({ type: "file" }, file),
+  });
+  assert.equal(sent.status, 201);
+  assert.equal((await received).filePath, sent.data.filePath);
+  const path = sent.data.filePath;
+  assert.equal((await api(path)).status, 401);
+  assert.equal((await api(path, { token: outsider.token })).status, 403);
+  assert.equal((await api(path, { token: admin.token })).status, 403);
+  const download = await api(path, { token: doctor.token });
+  assert.equal(download.status, 200);
+  assert.equal(download.data, file.content);
+  assert.equal(download.headers.get("cache-control"), "private, no-store");
+  const bad = await api("/api/chat/" + session._id + "/message", {
+    token: student.token,
+    body: form(
+      { type: "image" },
+      { name: "fake.png", mime: "image/png", content: "not an image" },
+    ),
+  });
+  assert.equal(bad.status, 400);
+  const executable = await api("/api/chat/" + session._id + "/message", {
+    token: student.token,
+    body: form(
+      { type: "file" },
+      { name: "evil.html", mime: "text/html", content: "<script>bad</script>" },
+    ),
+  });
+  assert.equal(executable.status, 400);
+  const tooLarge = await api("/api/chat/" + session._id + "/message", {
+    token: student.token,
+    body: form(
+      { type: "file" },
+      { ...file, content: Buffer.alloc(10 * 1024 * 1024 + 1, 65) },
+    ),
+  });
+  assert.equal(tooLarge.status, 400);
+});
+test("doctor posts, protected images, likes and comments", async () => {
+  assert.equal(
+    (
+      await api("/api/posts", {
+        token: student.token,
+        body: { title: "No", content: "No" },
+      })
+    ).status,
+    403,
+  );
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB1sAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const created = await api("/api/posts", {
+    token: doctor.token,
+    body: form(
+      {
+        title: "Synthetic post",
+        content: "Synthetic community content",
+        category: "general",
+      },
+      { name: "test.png", mime: "image/png", content: image },
+      "image",
+    ),
+  });
+  assert.equal(created.status, 201);
+  const post = created.data.post;
+  assert.equal((await api(post.image, { token: student.token })).status, 200);
+  assert.equal(
+    (
+      await api("/api/posts/" + post._id + "/like", {
+        token: student.token,
+        body: {},
+      })
+    ).data.likes.length,
+    1,
+  );
+  assert.equal(
+    (
+      await api("/api/posts/" + post._id + "/like", {
+        token: student.token,
+        body: {},
+      })
+    ).data.likes.length,
+    0,
+  );
+  assert.equal(
+    (
+      await api("/api/posts/" + post._id + "/comment", {
+        token: student.token,
+        body: { content: "Synthetic comment" },
+      })
+    ).data.comments.length,
+    1,
+  );
+  assert.equal(
+    (
+      await api("/api/posts/" + post._id + "/comment", {
+        token: student.token,
+        body: { content: "" },
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await api("/api/users/dashboard", { token: doctor.token })).data.posts,
+    1,
+  );
+});
+test("completed sessions reject sends and revoked doctors lose REST and active socket access", async () => {
+  assert.equal(
+    (
+      await api("/api/sessions/" + session._id + "/status", {
+        token: doctor.token,
+        method: "PATCH",
+        body: { status: "completed" },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await api("/api/chat/" + session._id + "/message", {
+        token: student.token,
+        body: form({ type: "text", content: "blocked" }),
+      })
+    ).status,
+    409,
+  );
+  const error = wait(studentSocket, "error");
+  studentSocket.emit("send-message", {
+    sessionId: session._id,
+    content: "blocked",
+  });
+  await error;
+  assert.equal(
+    (
+      await api("/api/admin/doctors/" + doctor.id + "/verify", {
+        token: admin.token,
+        method: "PATCH",
+        body: { status: "rejected" },
+      })
+    ).status,
+    200,
+  );
+  const rejected = await User.findById(doctor.id);
+  assert.equal(rejected.isActive, false);
+  assert.equal(
+    (
+      await api("/api/posts", {
+        token: doctor.token,
+        body: { title: "Blocked", content: "Blocked" },
+      })
+    ).status,
+    403,
+  );
+  const revoked = wait(doctorSocket, "error");
+  doctorSocket.emit("typing", { sessionId: anonymous._id });
+  await revoked;
+});
+test("AI missing credentials fail gracefully, malformed input and IDs do not crash server", async () => {
+  const result = await api("/api/ai/chat", {
+    body: { message: "Synthetic stress question", history: [] },
+  });
+  assert.equal(result.status, 503);
+  assert.equal(JSON.stringify(result.data).includes("API_KEY"), false);
+  assert.equal(
+    (await api("/api/ai/chat", { body: { message: { bad: true } } })).status,
+    400,
+  );
+  assert.equal(
+    (await api("/api/users/not-an-id", { token: student.token })).status,
+    400,
+  );
+  assert.equal(
+    (await api("/api/chat/not-an-id", { token: student.token })).status,
+    400,
+  );
+  assert.equal(
+    (await api("/api/admin/health", { token: admin.token })).data.lastBackup,
+    null,
+  );
+  assert.equal(
+    (await api("/api/admin/stats", { token: admin.token })).data.totalUsers,
+    4,
+  );
+});

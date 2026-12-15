@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Calendar, MessageCircle, FileText, Users, Clock, CheckCircle, XCircle } from 'lucide-react';
-import axios from 'axios';
+import axios from '../api';
 
 const Dashboard = () => {
   const { user } = useAuth();
@@ -24,29 +24,15 @@ const Dashboard = () => {
       const sessionsResponse = await axios.get('/api/sessions/my-sessions');
       const sessions = sessionsResponse.data;
       
-      // Calculate stats based on user role
-      if (user.role === 'student') {
-        setStats({
-          sessions: sessions.length,
-          posts: 0, // Students don't create posts
-          messages: 0, // Will be calculated from chat history
-          pendingRequests: sessions.filter(s => s.status === 'pending').length
-        });
-      } else if (user.role === 'doctor') {
-        setStats({
-          sessions: sessions.length,
-          posts: 0, // Will be fetched separately
-          messages: 0,
-          pendingRequests: sessions.filter(s => s.status === 'pending').length
-        });
-      }
-      
+      const counts = await axios.get('/api/users/dashboard');
+      setStats(counts.data);
+
       // Set recent activity
       setRecentActivity(sessions.slice(0, 5).map(session => ({
         id: session._id,
         type: 'session',
         title: session.title,
-        description: `Session with ${user.role === 'student' ? session.doctor?.name : session.student?.name}`,
+        description: `Session with ${user.role === 'student' ? session.doctor?.name : (session.isAnonymous ? session.anonymousName : session.student?.name)}`,
         status: session.status,
         date: session.createdAt
       })));
@@ -109,7 +95,7 @@ const Dashboard = () => {
                 <div>
                   <h3 className="text-sm font-medium text-yellow-800">Verification Pending</h3>
                   <p className="text-sm text-yellow-700">
-                    Your account is under review. You'll receive an email once verified.
+                    Your account is under review. Please return after an administrator has reviewed your account.
                   </p>
                 </div>
               </div>

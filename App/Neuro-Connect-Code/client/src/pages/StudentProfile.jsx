@@ -13,7 +13,7 @@ import {
   MessageCircle,
   FileText
 } from 'lucide-react';
-import axios from 'axios';
+import axios from '../api';
 
 const StudentProfile = () => {
   const { studentId } = useParams();

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import axios from 'axios';
+import axios from '../api';
 
 const AuthContext = createContext();
 
@@ -30,7 +30,7 @@ export const AuthProvider = ({ children }) => {
       if (token) {
         try {
           const response = await axios.get('/api/auth/me');
-          setUser(response.data);
+          setUser({ ...response.data, id: response.data.id || response.data._id });
         } catch (error) {
           console.error('Token validation failed:', error);
           localStorage.removeItem('token');
