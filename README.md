@@ -1,6 +1,6 @@
 # Neuro Connect
 
-Live application: deployment pending — no verified public URL is available.
+**Live application:** [neuro-connect-devidrees.onrender.com](https://neuro-connect-devidrees.onrender.com)
 
 Neuro Connect is a student counseling application with student, doctor and administrator workflows. It combines appointment requests, private session chat, community posts and a Gemini-powered wellness companion.
 
@@ -88,13 +88,15 @@ Never place a secret in a VITE_ variable: client build variables are public. See
 
 ## Free deployment
 
+The verified application uses one Free Render Node service and an Atlas Free cluster in Singapore. Render generates JWT_SECRET. Blueprint auto-sync and service auto-deploy are disabled; future releases require a manual deploy or Blueprint plan and approval. The current AI endpoint returns HTTP 503 until a fresh Gemini key and model are configured.
+
 Use the root [render.yaml](render.yaml) to create one **Free** Render web service from the deployment-production branch. The build installs locked dependencies and builds the client; the server hosts client routes, API requests and WebSockets on the same origin. Netlify is unnecessary for this architecture.
 
 1. Create or select an Atlas **Free** cluster and a new database user restricted to the application database. Allow the Render service's documented outbound IP ranges in Atlas Network Access.
 2. In Render, create a Blueprint from this repository and branch. Verify plan: free; do not add disks, paid databases, trials or billing upgrades.
 3. Supply MONGODB_URI, GEMINI_API_KEY and GEMINI_MODEL as server environment values. Render generates JWT_SECRET. Use Gemini credentials from a project with billing disabled and confirm the chosen model has a free quota.
 4. Deploy and confirm /api/health reports database: connected. Create the administrator by running the bootstrap locally against the new database using the same ignored server environment; do not publish a bootstrap endpoint.
-5. Verify registration, doctor approval, booking, two-user chat and private downloads on the public URL. Only then replace the deployment-pending line below the title with the verified live link.
+5. Verify registration, doctor approval, booking, two-user chat and private downloads on the public URL before sharing the deployment.
 
 Render Free services sleep when idle and lose local filesystem changes. Uploads therefore live in MongoDB, with a 10 MiB per-file limit. Database capacity and free service quotas still constrain usage. See [Render Free limits](https://render.com/docs/free), [Blueprint reference](https://render.com/docs/blueprint-spec) and [Atlas Free limits](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/). This setup is intended for a portfolio demonstration using synthetic data.
 

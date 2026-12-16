@@ -2,66 +2,70 @@
 
 Date: 16 December 2026 (Asia/Calcutta).
 
-## Deployment and repository
+## Live application and repository
 
-- Workspace: C:/Users/devid/Desktop/Projects/Neuro-Connect.
+- Application: [Neuro Connect](https://neuro-connect-devidrees.onrender.com).
+- Hosting: one Render web service, Free compute plan, Singapore.
+- Database: dedicated MongoDB Atlas Free cluster, AWS Singapore.
 - Branch: [deployment-production](https://github.com/devidrees/Neuro-Connect/tree/deployment-production).
-- Live URL: unavailable; no successful public deployment is claimed.
-- Pull request: [#2 — Secure Neuro Connect and prepare free Render deployment](https://github.com/devidrees/Neuro-Connect/pull/2).
-- Architecture: one Render Free Node service, with MongoDB Atlas Free for durable data and upload bytes. Netlify is not required.
+- Pull request: [#2](https://github.com/devidrees/Neuro-Connect/pull/2), open for review.
+- Workspace: C:/Users/devid/Desktop/Projects/Neuro-Connect.
+- Application commit deployed and verified: 4232c7d7bc4da4d911f582397f3b4d563dbf415e.
+- Render deploy: dep-dch2t4nlot8c739ot180, confirmed live.
+- [Render service dashboard](https://dashboard.render.com/web/srv-dch2rv2vcj2c739nb8dg).
+- [Render Blueprint](https://dashboard.render.com/blueprint/exs-dch2rpks728c73bnkac0).
 
-GitHub CLI is authenticated with repository write access, and the Netlify connector reports a Free team. Render is not connected through an available authenticated tool; browser automation fails to launch with CreateProcessSecurityEnvironment HRESULT 0x8007000F. No RENDER_API_KEY, MONGODB_URI or GEMINI_API_KEY is configured in the process, and no application server/client .env files were present. Existing exposed keys were not reused. These conditions block a complete verified live deployment. No paid service, trial or purchase was enabled.
+No paid compute, disks, databases, trials or upgrades were enabled. Netlify is unnecessary for this single-service architecture.
 
-## Findings and fixes
+## Changes delivered
 
-- Replaced hardcoded database credentials, JWT secrets and browser Gemini calls with server-side environment configuration and a bounded, rate-limited AI proxy.
-- Blocked public admin registration, normalized login emails, checked account state and protected doctor actions behind administrator approval.
-- Restricted user profiles, counseling lists, chat history, room membership, sends, typing events and private downloads to their intended users.
-- Redacted anonymous student identity in doctor-facing session, message and typing payloads.
-- Replaced ephemeral and publicly served upload paths with authenticated MongoDB storage, type/size/signature checks and browser blob downloads.
-- Fixed the malformed sessions URL, refresh-time user ID inconsistency, hardcoded socket/media origins, reconnect room membership and doctor approval losing its chat-room ID.
-- Added single-origin production SPA routing, health/readiness checks, runtime port configuration, production origin rules and graceful shutdown.
-- Replaced destructive seeded accounts with non-destructive administrator bootstrap.
-- Replaced invented administrator activity, growth, uptime, storage and backup figures with recorded statistics or an explicit unavailable label.
-- Updated vulnerable dependencies, adjusted Mongoose hooks, repaired the lint configuration and added reproducible workflow tests.
-- Rewrote setup documentation, preserved all original README screenshots, Images assets, original authorship and root licensing, and stopped tracking runtime uploads.
+- Moved the complete repository, Git history and installed dependencies into the selected Projects folder.
+- Fixed registration, login, role checks, doctor verification, session ownership and anonymous identity protection.
+- Fixed session approval losing the chat-room ID, malformed sessions URLs, reload identity differences, Socket.IO room recovery, duplicate messages and typing-event flooding.
+- Replaced hardcoded origins with environment configuration and single-origin production routing.
+- Moved Gemini calls and credentials server-side; added bounded input, timeouts, rate limiting and explicit unavailable responses when credentials are missing.
+- Replaced public, ephemeral disk uploads with authenticated MongoDB attachment storage and browser blob downloads.
+- Restricted doctor qualification documents, chat files, chat history and socket events to authorized users.
+- Replaced destructive seeded accounts with non-destructive administrator bootstrap and generated synthetic demo accounts.
+- Replaced fabricated administrator statistics with recorded counts or explicit unavailable labels.
+- Updated vulnerable dependencies and repaired lint/build configuration.
+- Added a persistent loopback-only local launcher: npm run local.
+- Added the Free Render Blueprint, ignored environment templates and reproducible backend/browser/CI verification.
+- Preserved every original README screenshot, all Images assets, original authorship and root licensing.
 
-## Verification
+## Deployment configuration and recovery
 
-Backend integration suite: 13 tests passed against disposable MongoDB 7.0.24, including HTTP authentication, student/doctor/admin workflows, file authorization, anonymous messages, WebSocket and polling chat, account revocation and mocked AI provider behavior.
+A separate Atlas project and Free cluster were created for Neuro Connect. Its fresh database user has readWrite only on the neuro_connect database and is restricted to this cluster. Atlas allows the two Singapore Render outbound ranges supplied from the service dashboard, 74.220.52.0/24 and 74.220.60.0/24, plus the deployment workstation's /32 address. No all-addresses Atlas rule was added.
 
-Production build and ESLint passed. Frontend and backend full npm audits both returned zero vulnerabilities after dependency updates. The complete verification workflow also passed on Linux in [GitHub Actions](https://github.com/devidrees/Neuro-Connect/actions/runs/49623877893), including clean dependency installation, build, lint, all backend tests, all browser checks and both audits.
+Render's approved plan creates exactly one Free service with Node.js 22.22.0, a database-aware /api/health endpoint, environment-driven PORT, and HOST=0.0.0.0. JWT_SECRET is generated by Render. The database credential was transferred directly through the connected providers; no credential was committed or printed. An automatic approval review rejected an earlier command that would have serialized secrets to command output; that command was not run, and provider-side secret generation was used instead.
 
-The production browser suite passed all 16 checks in isolated Chrome sessions: home page, doctor registration, private document download, admin approval and health display, approved-doctor login, student registration and reload, booking, doctor approval, two-browser real-time text chat, protected image rendering, protected file download, chat history and room rejoin after reload, student admin-route denial, AI missing-key fallback, mobile viewport fit and absence of browser JavaScript errors. Earlier browser failures exposed real session approval and media integration defects; these were fixed and the complete suite was rerun successfully.
+The first build succeeded but startup failed before the Atlas network rules were ready. After adding the verified Render ranges, a new deploy reached live status and passed public application checks.
 
-All 10 original README image references and every Images asset are preserved. No historical upload or real counseling data was used in tests.
+Blueprint autoSync is false and service autoDeployTrigger is off. Future code releases require an explicit deploy; changes to render.yaml require a new Blueprint plan and approval. Secret values belong in the Render Environment settings, never in the YAML or client build variables.
 
-Live Atlas connectivity, live Gemini replies and public Render routing/WebSockets have not been tested because fresh credentials and Render access are unavailable. The isolated tests do not establish that those external services are configured.
+## Verified results
 
-## Required owner actions
+- Production client build and ESLint passed.
+- All 13 backend integration tests passed against an isolated disposable MongoDB instance.
+- All 16 original production-browser workflow checks passed with synthetic data.
+- Full frontend and backend npm audits returned zero reported vulnerabilities.
+- Linux GitHub Actions passed clean installation, build, lint, backend tests, browser tests and both audits.
+- The actual production server passed Atlas-backed role login, booking, approval, anonymous WebSocket chat, attachment persistence and private-download checks before public deployment.
+- All 18 public live checks passed: HTTPS readiness and Atlas connectivity; frontend and SPA routes; credential-free browser bundle; administrator, doctor and student logins; REST role restrictions; student registration and admin-escalation rejection; approved doctor discovery; booking and approval; anonymity; WSS messaging; Socket.IO polling; unauthorized room denial; durable private uploads; message persistence; posts/likes/comments; CORS and WebSocket origins; and explicit AI-unavailable behavior.
 
-1. Rotate or revoke exposed database, Gemini and seeded-account credentials; use a fresh JWT secret. Review historical file exposure as described in SECURITY.md.
-2. Connect Render, configure a fresh Atlas Free database user and network allowlist, and provide a fresh Gemini free-quota key and supported model with billing disabled.
-3. Create the Render Blueprint from render.yaml on deployment-production and verify Free before deployment. Bootstrap the first administrator locally against the new database.
-4. Exercise the public workflows with synthetic accounts, then add the verified application URL directly under the README title.
-5. Review and merge the pull request when satisfied. Nothing was merged or force-pushed.
+All 13 public Chrome checks passed: administrator/doctor/student logins, administrator UI, two-browser chat, anonymous alias display, protected file download, private image upload/rendering, reload/history/room recovery, role-aware routing, community posts, mobile layout and absence of browser JavaScript errors. All cloud records and files used for verification are synthetic; no real patient or counseling data was used.
 
-## Remaining limits
+## Login credentials and local use
 
-Render Free can sleep, cold-start and exhaust included quotas. MongoDB-stored attachments consume the Atlas Free storage budget. No live availability or clinical compliance is guaranteed. Old database records and disk uploads have not been migrated; a fresh portfolio database is the recommended starting point. Original historical credentials and files remain in existing Git history until the owner handles rotation and any approved cleanup.
+Generated cloud verification logins are stored locally in the ignored .local-data/production-accounts.json file. Generated local-demo logins are in .local-data/demo-accounts.json. These passwords are not in this report, GitHub, the README or frontend code. Fresh cloud connection settings are kept in ignored .local-data/production.env; Render's generated JWT is managed separately on Render.
 
-## Local runtime follow-up
+The local application remains available through npm run local at http://localhost:8000. Its persistent local database is separate from Atlas and stored in .local-data/mongodb. Stop the existing local instance before starting another on the same port.
 
-The moved checkout now runs at http://localhost:8000 through npm run local. The launcher creates a dedicated persistent MongoDB database on 127.0.0.1:27018, binds the application to loopback, generates an ignored server environment and synthetic demo credentials, and refuses to seed an external or unrelated database. Credentials are in the ignored .local-data/demo-accounts.json file; database files and logs are also ignored.
+## Remaining limitations and owner actions
 
-Verified against the actual running application: database health, administrator/doctor/student API and Chrome logins, approved doctor listing, appointment booking and approval, private-session access restrictions, administrator UI, and two-browser WebSocket chat. Local persistence uses .local-data/mongodb. The AI endpoint returns HTTP 503 because fresh Gemini credentials remain unconfigured; no live AI reply is claimed. Public Render deployment is still pending.
+1. Add a fresh GEMINI_API_KEY and GEMINI_MODEL in the Render service's Environment settings to enable live AI replies, then redeploy and verify the provider response. No live Gemini reply is claimed; the deployed endpoint currently returns HTTP 503 with a clear unavailable message. Use a project with billing disabled and a currently supported free-quota model.
+2. Revoke historically exposed Atlas/Gemini credentials, replace any old seeded-account passwords and review old repository uploads for personal data, as described in SECURITY.md. New credentials do not erase the old values or files from existing Git history. No force push or history rewrite was performed.
+3. Review and merge pull request #2 when satisfied. No merge was performed.
+4. Review Atlas organization-wide AI access after setup. The application uses its dedicated database user independently of the Codex connection. The temporary workstation /32 rule can be removed through Atlas when direct local administration is no longer needed.
 
-## Atlas provisioning follow-up
-
-The Atlas organization now permits the connected client. A separate Neuro Connect project and a Free AWS cluster named neuro-connect were provisioned in Singapore. A new database user is restricted to readWrite on the neuro_connect database and scoped to this cluster. Network access currently permits only the deployment workstation IP; Render ranges will be added after service creation. No all-addresses access rule was added.
-
-Fresh database credentials, a new production JWT secret and generated cloud verification logins are stored exclusively in ignored .local-data files. No existing application database or exposed credential was reused.
-
-Production server verification against Atlas passed: account logins for all three roles, booking and approval, anonymous WebSocket chat, durable attachment storage, participant-only downloads and unauthorized session denial. The local application remains separate and running.
-
-Render deployment is awaiting its Codex connection or an API key because the browser-control runtime fails to start despite the user being signed in. A request for a single Node web service with plan explicitly set to free, Singapore region and server-side environment variables is prepared locally. No public URL or successful Render deployment is claimed.
+Render Free can sleep and cold-start; included runtime, bandwidth and build quotas still apply. Atlas Free storage and connection quotas constrain usage, and files are limited to 10 MiB each. This is a portfolio deployment using synthetic data, without clinical compliance certification, end-to-end encryption, malware scanning, automated retention or backup guarantees. Existing historical database records and disk uploads were not migrated.
