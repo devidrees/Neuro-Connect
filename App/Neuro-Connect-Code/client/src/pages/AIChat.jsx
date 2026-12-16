@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import axios from '../api';
 import { 
   ArrowLeft, 
   Send, 
@@ -22,8 +23,6 @@ const AIChat = () => {
   const [showContext, setShowContext] = useState(false);
   const messagesEndRef = useRef(null);
 
-  const GEMINI_API_KEY = 'AIzaSyCKFABuQkvkN0mDKvP4rZqV_oNGZaEjF5k';
-  const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
 
   // Initial welcome message
   useEffect(() => {
@@ -272,9 +271,9 @@ What would you like to talk about today?`,
           content: `I'm very concerned about what you're sharing. This sounds like a crisis situation that requires immediate professional help.
 
 🚨 CRISIS RESOURCES:
-• National Suicide Prevention Lifeline (US): 988 or 1-800-273-8255
-• Crisis Text Line: Text HOME to 741741
-• Emergency Services: 911 (US) or your local emergency number
+• Contact your local emergency services if you are in immediate danger.
+• Reach out to a trusted person who can stay with you.
+• Contact a local crisis support service or a mental health professional.
 
 Please reach out to one of these resources immediately. You don't have to go through this alone, and there are people who want to help you.
 
@@ -324,85 +323,11 @@ Could you please rephrase your question to focus on your emotional well-being, m
         return;
       }
 
-      // Build conversation context for the AI
-      const conversationContext = messages
-        .filter(msg => msg.type === 'user' || msg.type === 'ai')
-        .slice(-10) // Last 10 messages for context
-        .map(msg => `${msg.type === 'user' ? 'Student' : 'AI'}: ${msg.content}`)
-        .join('\n\n');
-
-      // Prepare the prompt for Gemini with conversation context
-      const prompt = `You are a compassionate AI mental health companion designed to help students with mental health and emotional well-being. You are having an ongoing conversation with a student.
-
-IMPORTANT GUIDELINES:
-- Be supportive, empathetic, and non-judgmental
-- Provide practical coping strategies and self-help techniques
-- Always encourage seeking professional help when appropriate
-- Never give medical advice or diagnose conditions
-- Focus on education, support, and resources
-- Keep responses helpful but concise (2-3 paragraphs max)
-- If the student mentions crisis situations, immediately provide crisis resources
-- Always end with encouragement to seek professional help if needed
-- Understand that students may express concerns in various ways - not just using clinical terms
-- Look for underlying emotional needs even in seemingly simple questions
-- Provide guidance on when to seek professional help
-- Be especially sensitive to relationship issues, breakups, academic failures, and major life changes
-- Recognize that these situations can significantly impact mental health and emotional well-being
-- Offer practical advice for coping with difficult life events
-- Validate their feelings and experiences
-- IMPORTANT: Always consider the conversation context and relate new messages to what was discussed before
-- If the student mentions feeling stressed, anxious, or any other emotion, connect it to previous topics they've shared
-- Build on previous conversation to provide more personalized and relevant support
-
-CONVERSATION CONTEXT (recent messages):
-${conversationContext}
-
-Student's latest message: "${inputMessage}"
-
-Please provide a helpful, supportive response that:
-1. Acknowledges the current message
-2. Connects it to the ongoing conversation context when relevant
-3. Provides practical support and coping strategies
-4. Encourages professional help when appropriate
-5. Shows understanding of their situation and feelings
-
-Remember to maintain conversation continuity and relate their current feelings or concerns to what they've shared previously.`;
-
-      const response = await fetch(`${GEMINI_API_URL}?key=${GEMINI_API_KEY}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: prompt
-                }
-              ]
-            }
-          ]
-        })
+      const response = await axios.post('/api/ai/chat', {
+        message: inputMessage,
+        history: messages.filter(m => m.id !== 1).slice(-10).map(m => ({type:m.type,content:m.content.slice(0,4000)}))
       });
-
-      if (!response.ok) {
-        throw new Error(`API request failed: ${response.status}`);
-      }
-
-      const data = await response.json();
-      
-      if (data.candidates && data.candidates[0] && data.candidates[0].content) {
-        const aiResponse = {
-          id: Date.now() + 1,
-          type: 'ai',
-          content: data.candidates[0].content.parts[0].text,
-          timestamp: new Date()
-        };
-        setMessages(prev => [...prev, aiResponse]);
-      } else {
-        throw new Error('Invalid response format from API');
-      }
+      setMessages(prev => [...prev, {id:Date.now()+1,type:'ai',content:response.data.text,timestamp:new Date()}]);
 
     } catch (error) {
       console.error('Error sending message:', error);
@@ -456,7 +381,7 @@ I'm here to help when the connection is restored.`,
               </div>
               <div>
                 <h1 className="text-2xl font-bold text-gray-900">AI Mental Health Companion</h1>
-                <p className="text-sm text-gray-600">Your 24/7 mental health support</p>
+                <p className="text-sm text-gray-600">Mental wellness support</p>
               </div>
             </div>
           </div>
@@ -473,7 +398,7 @@ I'm here to help when the connection is restored.`,
                 <Brain className="w-6 h-6" />
                 <div>
                   <h2 className="font-semibold">Mental Health Support</h2>
-                  <p className="text-sm text-emerald-100">Confidential • Supportive • Educational</p>
+                  <p className="text-sm text-emerald-100">Supportive • Educational</p>
                 </div>
               </div>
               <button
@@ -570,6 +495,7 @@ I'm here to help when the connection is restored.`,
             <div ref={messagesEndRef} />
           </div>
 
+          <p className="px-4 text-xs text-gray-500">Messages you send to the AI are processed by Google Gemini. Avoid sharing identifying or sensitive information.</p>
           {/* Input Area */}
           <div className="border-t border-gray-200 p-4">
             <div className="flex space-x-3">
@@ -578,6 +504,7 @@ I'm here to help when the connection is restored.`,
                   value={inputMessage}
                   onChange={(e) => setInputMessage(e.target.value)}
                   onKeyPress={handleKeyPress}
+                  maxLength={4000}
                   placeholder="Share your thoughts, feelings, or ask about mental health..."
                   className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent resize-none"
                   rows="2"
@@ -638,9 +565,9 @@ I'm here to help when the connection is restored.`,
               <h4 className="font-medium text-gray-900 mb-1">Crisis Support</h4>
               <p className="text-sm text-gray-600 mb-2">24/7 helplines and emergency resources</p>
               <div className="text-xs text-emerald-700 space-y-1">
-                <p>• National Suicide Prevention: 988</p>
-                <p>• Crisis Text Line: Text HOME to 741741</p>
-                <p>• Emergency Services: 911</p>
+                <p>• Local crisis support services</p>
+                <p>• A trusted person nearby</p>
+                <p>• Local emergency services</p>
               </div>
             </div>
             <div className="p-4 bg-blue-50 rounded-lg">

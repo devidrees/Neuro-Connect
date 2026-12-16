@@ -1,106 +1,113 @@
-import express from 'express';
-import Session from '../models/Session.js';
-import User from '../models/User.js';
-import { authenticate, authorize } from '../middleware/auth.js';
-
+import express from "express";
+import Session from "../models/Session.js";
+import User from "../models/User.js";
+import {
+  authenticate,
+  authorize,
+  requireActiveDoctor,
+} from "../middleware/auth.js";
+import { sessionView } from "../privacy.js";
 const router = express.Router();
-
-// Create session request (students only)
-router.post('/', authenticate, authorize('student'), async (req, res) => {
+router.use(authenticate, requireActiveDoctor);
+const populate = (q) =>
+  q.populate("student", "name email").populate("doctor", "name specialization");
+router.post("/", authorize("student"), async (req, res, next) => {
   try {
-    const { doctorId, title, description, isAnonymous, anonymousName, preferredDateTime } = req.body;
-
-    // Check if doctor exists and is active
-    const doctor = await User.findById(doctorId);
-    if (!doctor || doctor.role !== 'doctor' || !doctor.isActive) {
-      return res.status(404).json({ message: 'Doctor not found or not available' });
-    }
-
-    const sessionData = {
+    const { doctorId, title, description, anonymousName, preferredDateTime } =
+      req.body;
+    if (
+      typeof title !== "string" ||
+      !title.trim() ||
+      title.length > 200 ||
+      typeof description !== "string" ||
+      !description.trim() ||
+      description.length > 10000 ||
+      !Number.isFinite(Date.parse(preferredDateTime)) ||
+      Date.parse(preferredDateTime) <= Date.now()
+    )
+      return res
+        .status(400)
+        .json({
+          message: "Title, description and a future appointment are required",
+        });
+    const doctor = await User.findOne({
+      _id: doctorId,
+      role: "doctor",
+      isActive: true,
+      verificationStatus: "approved",
+    });
+    if (!doctor) return res.status(404).json({ message: "Doctor unavailable" });
+    const session = await Session.create({
       student: req.user._id,
       doctor: doctorId,
-      title,
-      description,
-      isAnonymous: isAnonymous || false,
-      preferredDateTime: new Date(preferredDateTime)
-    };
-
-    if (isAnonymous && anonymousName) {
-      sessionData.anonymousName = anonymousName;
-    }
-
-    const session = new Session(sessionData);
-    await session.save();
-
-    const populatedSession = await Session.findById(session._id)
-      .populate('student', 'name email')
-      .populate('doctor', 'name specialization');
-
-    res.status(201).json({
-      message: 'Session request created successfully',
-      session: populatedSession
+      title: title.trim(),
+      description: description.trim(),
+      isAnonymous: req.body.isAnonymous === true,
+      anonymousName:
+        typeof anonymousName === "string"
+          ? anonymousName.slice(0, 100)
+          : undefined,
+      preferredDateTime,
     });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    res
+      .status(201)
+      .json({
+        message: "Session request created successfully",
+        session: sessionView(
+          await populate(Session.findById(session._id)),
+          req.user,
+        ),
+      });
+  } catch (e) {
+    next(e);
   }
 });
-
-// Get user's sessions
-router.get('/my-sessions', authenticate, async (req, res) => {
+router.get("/my-sessions", async (req, res, next) => {
   try {
-    let query = {};
-    
-    if (req.user.role === 'student') {
-      query.student = req.user._id;
-    } else if (req.user.role === 'doctor') {
-      query.doctor = req.user._id;
-    }
-
-    const sessions = await Session.find(query)
-      .populate('student', 'name email')
-      .populate('doctor', 'name specialization')
-      .sort({ createdAt: -1 });
-
-    res.json(sessions);
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    if (!["student", "doctor"].includes(req.user.role)) return res.json([]);
+    const sessions = await populate(
+      Session.find({ [req.user.role]: req.user._id }),
+    ).sort({ createdAt: -1 });
+    res.json(sessions.map((s) => sessionView(s, req.user)));
+  } catch (e) {
+    next(e);
   }
 });
-
-// Update session status (doctors only)
-router.patch('/:sessionId/status', authenticate, authorize('doctor'), async (req, res) => {
-  try {
-    const { status, doctorResponse } = req.body;
-    
-    const session = await Session.findOne({
-      _id: req.params.sessionId,
-      doctor: req.user._id
-    });
-
-    if (!session) {
-      return res.status(404).json({ message: 'Session not found' });
+router.patch(
+  "/:sessionId/status",
+  authorize("doctor"),
+  async (req, res, next) => {
+    try {
+      const { status, doctorResponse } = req.body;
+      const session = await Session.findOne({
+        _id: req.params.sessionId,
+        doctor: req.user._id,
+      });
+      if (!session)
+        return res.status(404).json({ message: "Session not found" });
+      const transitions = {
+        pending: ["approved", "rejected"],
+        approved: ["completed"],
+      };
+      if (!transitions[session.status]?.includes(status))
+        return res
+          .status(400)
+          .json({ message: "Invalid session status transition" });
+      session.status = status;
+      session.responseDate = new Date();
+      if (typeof doctorResponse === "string")
+        session.doctorResponse = doctorResponse.slice(0, 10000);
+      await session.save();
+      res.json({
+        message: "Session status updated successfully",
+        session: sessionView(
+          await populate(Session.findById(session._id)),
+          req.user,
+        ),
+      });
+    } catch (e) {
+      next(e);
     }
-
-    session.status = status;
-    session.responseDate = new Date();
-    
-    if (doctorResponse) {
-      session.doctorResponse = doctorResponse;
-    }
-
-    await session.save();
-
-    const populatedSession = await Session.findById(session._id)
-      .populate('student', 'name email')
-      .populate('doctor', 'name specialization');
-
-    res.json({
-      message: 'Session status updated successfully',
-      session: populatedSession
-    });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
-});
-
+  },
+);
 export default router;

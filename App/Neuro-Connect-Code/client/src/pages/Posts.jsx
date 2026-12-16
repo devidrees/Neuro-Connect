@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Heart, MessageCircle, Plus, Upload, X } from 'lucide-react';
-import axios from 'axios';
+import axios from '../api';
+import { PrivateImage } from '../components/PrivateFile';
 
 const Posts = () => {
   const { user } = useAuth();
@@ -243,8 +244,8 @@ const Posts = () => {
                   <h2 className="text-xl font-bold text-gray-900 mb-2">{post.title}</h2>
                   <p className="text-gray-700 leading-relaxed">{post.content}</p>
                   {post.image && (
-                    <img
-                      src={`http://localhost:8000${post.image}`}
+                    <PrivateImage
+                      src={post.image}
                       alt="Post"
                       className="mt-4 w-full h-64 object-cover rounded-lg"
                     />

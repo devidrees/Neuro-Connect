@@ -1,32 +1,21 @@
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import { resolve } from 'path';
-
-export default defineConfig({
-  plugins: [react()],
-  root: '.',
-  optimizeDeps: {
-    exclude: ['lucide-react'],
-  },
-  server: {
-    port: 5173,
-    strictPort: false, // Allow fallback to other ports if 5173 is busy
-    host: true,
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
+import { defineConfig, loadEnv } from "vite";
+import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  const target = env.DEV_API_TARGET || "http://127.0.0.1:8000";
+  return {
+    plugins: [react()],
+    server: {
+      port: 5173,
+      strictPort: true,
+      proxy: {
+        "/api": { target, changeOrigin: true },
+        "/socket.io": { target, changeOrigin: true, ws: true },
       },
-      '/socket.io': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        ws: true
-      }
     },
-  },
-  resolve: {
-    alias: {
-      '@': resolve(__dirname, 'src'),
+    resolve: {
+      alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
     },
-  },
+  };
 });

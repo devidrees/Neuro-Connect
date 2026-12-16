@@ -1,161 +1,134 @@
-import express from 'express';
-import jwt from 'jsonwebtoken';
-import multer from 'multer';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
-import User from '../models/User.js';
-import { authenticate } from '../middleware/auth.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
+import express from "express";
+import jwt from "jsonwebtoken";
+import rateLimit from "express-rate-limit";
+import User from "../models/User.js";
+import Upload from "../models/Upload.js";
+import { authenticate } from "../middleware/auth.js";
+import { upload, saveUpload } from "../uploads.js";
+import { userView } from "../privacy.js";
 const router = express.Router();
-
-// Multer configuration for file uploads
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(__dirname, '../server/uploads/documents/'));
-  },
-  filename: (req, file, cb) => {
-    cb(null, `${Date.now()}-${file.originalname}`);
-  }
-});
-
-const upload = multer({ 
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
-  fileFilter: (req, file, cb) => {
-    const allowedTypes = /pdf|doc|docx|jpg|jpeg|png/;
-    const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-    const mimetype = allowedTypes.test(file.mimetype);
-    
-    if (mimetype && extname) {
-      return cb(null, true);
-    } else {
-      cb(new Error('Only PDF, DOC, DOCX, JPG, JPEG, PNG files are allowed'));
-    }
-  }
-});
-
-// Generate JWT token
-const generateToken = (id) => {
-  return jwt.sign({ id }, 'secret', {
-    expiresIn: '24h'
+router.use(
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 50,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+  }),
+);
+const token = (id) =>
+  jwt.sign({ id }, process.env.JWT_SECRET, {
+    expiresIn: "24h",
+    algorithm: "HS256",
   });
-};
-
-// Register
-router.post('/register', upload.array('documents', 5), async (req, res) => {
-  try {
-    const { name, email, password, role, specialization, qualifications, experience, licenseNumber } = req.body;
-
-    // Check if user already exists
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ message: 'User already exists with this email' });
-    }
-
-    // Create user data
-    const userData = {
-      name,
-      email,
-      password,
-      role: role || 'student'
-    };
-
-    // Add doctor-specific fields
-    if (role === 'doctor') {
-      userData.specialization = specialization;
-      userData.qualifications = qualifications;
-      userData.experience = parseInt(experience);
-      userData.licenseNumber = licenseNumber;
-      userData.isActive = false; // Doctors need verification
-      
-      // Add uploaded documents
-      if (req.files && req.files.length > 0) {
-        userData.documents = req.files.map(file => ({
-          name: file.originalname,
-          path: file.path
-        }));
-      }
-    }
-
-    const user = new User(userData);
-    await user.save();
-
-    const token = generateToken(user._id);
-
-    res.status(201).json({
-      message: role === 'doctor' ? 
-        'Doctor registration successful. Please wait for admin verification.' : 
-        'Registration successful',
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        isActive: user.isActive,
-        verificationStatus: user.verificationStatus
-      },
-      token
-    });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
-});
-
-// Login
-router.post('/login', async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    // Check if user exists
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(400).json({ message: 'Invalid credentials' });
-    }
-
-    // Check password
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
-      return res.status(400).json({ message: 'Invalid credentials' });
-    }
-
-    // Check if doctor is verified
-    if (user.role === 'doctor' && user.verificationStatus !== 'approved') {
-      return res.status(403).json({ 
-        message: 'Account pending verification. Please contact admin.' 
+const cleanEmail = (value) =>
+  typeof value === "string" ? value.trim().toLowerCase() : "";
+router.post(
+  "/register",
+  upload().array("documents", 5),
+  async (req, res, next) => {
+    let user;
+    try {
+      const { name, password, specialization, qualifications, licenseNumber } =
+        req.body;
+      const email = cleanEmail(req.body.email),
+        role = req.body.role || "student";
+      if (!["student", "doctor"].includes(role))
+        return res.status(400).json({ message: "Invalid registration role" });
+      if (
+        typeof name !== "string" ||
+        !name.trim() ||
+        !/^\S+@\S+\.\S+$/.test(email) ||
+        typeof password !== "string" ||
+        password.length < 8 ||
+        password.length > 72
+      )
+        return res
+          .status(400)
+          .json({
+            message:
+              "Name, valid email and an 8 to 72 character password are required",
+          });
+      const experience = Number(req.body.experience);
+      if (
+        role === "doctor" &&
+        (!specialization?.trim() ||
+          !qualifications?.trim() ||
+          !licenseNumber?.trim() ||
+          !Number.isFinite(experience) ||
+          experience < 0)
+      )
+        return res
+          .status(400)
+          .json({ message: "Complete all doctor qualifications" });
+      if (await User.exists({ email }))
+        return res.status(409).json({ message: "Email already registered" });
+      user = await User.create({
+        name: name.trim(),
+        email,
+        password,
+        role,
+        ...(role === "doctor"
+          ? {
+              specialization,
+              qualifications,
+              licenseNumber,
+              experience,
+              isActive: false,
+            }
+          : {}),
       });
+      if (role === "doctor") {
+        for (const file of req.files || [])
+          user.documents.push({
+            name: file.originalname,
+            path: await saveUpload(file, user._id, "documents"),
+          });
+        await user.save();
+      }
+      res
+        .status(201)
+        .json({
+          message:
+            role === "doctor"
+              ? "Doctor registration successful. Please wait for admin verification."
+              : "Registration successful",
+          user: userView(user),
+          token: token(user._id),
+        });
+    } catch (e) {
+      if (user) {
+        await Upload.deleteMany({ owner: user._id });
+        await User.deleteOne({ _id: user._id });
+      }
+      next(e);
     }
-
-    const token = generateToken(user._id);
-
-    res.json({
-      message: 'Login successful',
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        isActive: user.isActive,
-        verificationStatus: user.verificationStatus
-      },
-      token
-    });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
-});
-
-// Get current user
-router.get('/me', authenticate, async (req, res) => {
+  },
+);
+router.post("/login", async (req, res, next) => {
   try {
-    const user = await User.findById(req.user.id).select('-password');
-    res.json(user);
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    if (
+      typeof req.body.password !== "string" ||
+      typeof req.body.email !== "string"
+    )
+      return res.status(400).json({ message: "Email and password required" });
+    const user = await User.findOne({ email: cleanEmail(req.body.email) });
+    if (!user || !(await user.comparePassword(req.body.password)))
+      return res.status(401).json({ message: "Invalid credentials" });
+    if (
+      !user.isActive ||
+      (user.role === "doctor" && user.verificationStatus !== "approved")
+    )
+      return res
+        .status(403)
+        .json({ message: "Account inactive or pending verification" });
+    res.json({
+      message: "Login successful",
+      user: userView(user),
+      token: token(user._id),
+    });
+  } catch (e) {
+    next(e);
   }
 });
-
+router.get("/me", authenticate, (req, res) => res.json(userView(req.user)));
 export default router;

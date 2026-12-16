@@ -15,7 +15,8 @@ import {
   Award,
   MapPin
 } from 'lucide-react';
-import axios from 'axios';
+import axios from '../api';
+import { PrivateImage } from '../components/PrivateFile';
 
 const DoctorProfile = () => {
   const { doctorId } = useParams();
@@ -214,8 +215,8 @@ const DoctorProfile = () => {
                       <h5 className="text-lg font-bold text-gray-900 mb-2">{post.title}</h5>
                       <p className="text-gray-700 leading-relaxed">{post.content}</p>
                       {post.image && (
-                        <img
-                          src={`http://localhost:8000${post.image}`}
+                        <PrivateImage
+                          src={post.image}
                           alt="Post"
                           className="mt-4 w-full h-64 object-cover rounded-lg"
                         />

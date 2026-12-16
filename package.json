@@ -1,0 +1,12 @@
+{
+  "name": "neuro-connect-workspace",
+  "private": true,
+  "scripts": {
+    "install:app": "npm ci --prefix App/Neuro-Connect-Code && npm ci --prefix App/Neuro-Connect-Code/server",
+    "build": "npm run build --prefix App/Neuro-Connect-Code",
+    "start": "npm start --prefix App/Neuro-Connect-Code/server",
+    "test": "npm test --prefix App/Neuro-Connect-Code/server",
+    "lint": "npm run lint --prefix App/Neuro-Connect-Code",
+    "local": "node scripts/start-local.mjs"
+  }
+}

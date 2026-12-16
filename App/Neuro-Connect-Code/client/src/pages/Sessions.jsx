@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { Calendar, Clock, MessageCircle, CheckCircle, XCircle, User, Eye } from 'lucide-react';
-import axios from 'axios';
+import axios from '../api';
 
 const Sessions = () => {
   const { user } = useAuth();
@@ -18,7 +18,7 @@ const Sessions = () => {
 
   const fetchSessions = async () => {
     try {
-      const response = await axios.get('localhost:8000/api/sessions/my-sessions');
+      const response = await axios.get('/api/sessions/my-sessions');
       setSessions(response.data);
     } catch (error) {
       console.error('Failed to fetch sessions:', error);
@@ -29,14 +29,14 @@ const Sessions = () => {
 
   const handleSessionResponse = async (sessionId, status) => {
     try {
-      await axios.patch(`/api/sessions/${sessionId}/status`, {
+      const response = await axios.patch(`/api/sessions/${sessionId}/status`, {
         status,
         doctorResponse
       });
 
       setSessions(sessions.map(session =>
         session._id === sessionId 
-          ? { ...session, status, doctorResponse, responseDate: new Date() }
+          ? response.data.session
           : session
       ));
 

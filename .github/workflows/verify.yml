@@ -1,0 +1,35 @@
+name: Verify application
+on:
+  pull_request:
+  push:
+    branches: [deployment-production]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MONGOMS_DISABLE_POSTINSTALL: '1'
+      MONGOMS_VERSION: '7.0.24'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+          cache: npm
+          cache-dependency-path: |
+            App/Neuro-Connect-Code/package-lock.json
+            App/Neuro-Connect-Code/server/package-lock.json
+      - run: npm run install:app
+      - run: npm run build
+      - run: npm run lint
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+        working-directory: App/Neuro-Connect-Code
+      - run: npm run test:browser
+        working-directory: App/Neuro-Connect-Code
+      - run: npm audit --audit-level=low
+        working-directory: App/Neuro-Connect-Code
+      - run: npm audit --audit-level=low
+        working-directory: App/Neuro-Connect-Code/server

@@ -3,7 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Send, Paperclip, Image, ArrowLeft, User, MessageCircle } from 'lucide-react';
 import io from 'socket.io-client';
-import axios from 'axios';
+import axios, { SOCKET_ORIGIN } from '../api';
+import { PrivateImage, PrivateLink, downloadPrivate } from '../components/PrivateFile';
 
 const Chat = () => {
   const { sessionId } = useParams();
@@ -22,11 +23,13 @@ const Chat = () => {
   const [showImageModal, setShowImageModal] = useState(false);
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
+  const typingTimerRef = useRef(null);
+  const lastTypingRef = useRef(0);
 
   const removeDuplicateMessages = (messages) => {
     const seen = new Set();
     return messages.filter(message => {
-      const key = `${message.content}_${message.sender._id}_${message.createdAt}`;
+      const key = message._id;
       if (seen.has(key)) {
         return false;
       }
@@ -66,18 +69,16 @@ const Chat = () => {
       return;
     }
 
-    console.log('Current user:', user);
-    console.log('User ID:', user.id, 'User _id:', user._id);
-
-    const newSocket = io('http://localhost:8000', {
+    const newSocket = io(SOCKET_ORIGIN, {
       auth: { token },
       transports: ['websocket', 'polling']
     });
 
     newSocket.on('connect', () => {
-      console.log('Socket connected');
-      setSocketConnected(true);
+      setSocketConnected(false);
       setError('');
+      newSocket.emit('join-session', sessionId);
+      fetchSessionData();
     });
 
     newSocket.on('connect_error', (error) => {
@@ -87,7 +88,6 @@ const Chat = () => {
     });
 
     newSocket.on('disconnect', () => {
-      console.log('Socket disconnected');
       setSocketConnected(false);
     });
 
@@ -96,50 +96,19 @@ const Chat = () => {
     // Fetch session details and messages
     fetchSessionData();
 
-    // Socket event listeners
-    newSocket.on('joined-session', (data) => {
-      console.log('Joined session:', data.sessionId);
+    // A transport connection becomes usable after the server authorizes room membership.
+    newSocket.on('joined-session', () => {
+      setSocketConnected(true);
+      fetchSessionData();
     });
-
-    newSocket.on('new-message', (message) => {
-      console.log('New message received:', message);
-      
-      // Log file information for debugging
-      if (message.type !== 'text') {
-        console.log('File message details:', {
-          type: message.type,
-          filePath: message.filePath,
-          fileName: message.fileName,
-          fullUrl: `http://localhost:8000${message.filePath}`
-        });
-      }
-      
-      // Check if this message already exists to prevent duplicates
+    newSocket.on('new-message', message => {
       setMessages(prev => {
-        const messageExists = prev.some(msg => 
-          msg._id === message._id || 
-          (msg.isTemp && msg.content === message.content && msg.sender._id === message.sender._id)
-        );
-        
-        if (messageExists) {
-          // Replace temp message with real message or skip if already exists
-          return prev.map(msg => 
-            msg.isTemp && msg.content === message.content && msg.sender._id === message.sender._id 
-              ? message 
-              : msg
-          );
-        } else {
-          // Add new message
-          return [...prev, message];
-        }
+        if (prev.some(item => item._id === message._id)) return prev;
+        const others = prev.filter(item => !(item.isTemp && item.content === message.content && item.sender._id === message.sender._id));
+        return [...others, message].sort((a,b) => new Date(a.createdAt)-new Date(b.createdAt));
       });
     });
 
-    newSocket.on('message-sent', (message) => {
-      console.log('Message sent confirmation:', message);
-      // The temporary message will be replaced by the new-message event
-      // This is just for confirmation logging
-    });
 
     newSocket.on('user-typing', (data) => {
       if (data.userId !== user.id) {
@@ -161,11 +130,9 @@ const Chat = () => {
       setMessages(prev => prev.filter(msg => !msg.isTemp));
     });
 
-    // Join session room
-    newSocket.emit('join-session', sessionId);
-
     return () => {
       if (newSocket) {
+        clearTimeout(typingTimerRef.current);
         newSocket.close();
       }
     };
@@ -191,7 +158,7 @@ const Chat = () => {
 
       // Fetch messages
       const messagesResponse = await axios.get(`/api/chat/${sessionId}`);
-      setMessages(messagesResponse.data);
+      setMessages(prev => removeDuplicateMessages([...messagesResponse.data, ...prev]).sort((a,b) => new Date(a.createdAt)-new Date(b.createdAt)));
     } catch (error) {
       console.error('Failed to fetch chat data:', error);
       setError('Failed to load chat data');
@@ -244,20 +211,17 @@ const Chat = () => {
   };
 
   const handleTyping = () => {
-    if (socket && socketConnected) {
+    if (!socket || !socketConnected) return;
+    if (Date.now() - lastTypingRef.current > 1000) {
       socket.emit('typing', { sessionId });
-      
-      // Clear typing after 2 seconds
-      setTimeout(() => {
-        socket.emit('stop-typing', { sessionId });
-      }, 2000);
+      lastTypingRef.current = Date.now();
     }
+    clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(() => socket.emit('stop-typing', { sessionId }), 1500);
   };
 
   const handleFileUpload = async (file, type) => {
     try {
-      console.log('Uploading file:', file.name, 'Type:', file.type, 'Size:', file.size);
-      
       // Add file to uploading state
       setUploadingFiles(prev => new Set(prev).add(file.name));
       
@@ -270,8 +234,6 @@ const Chat = () => {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
 
-      console.log('File upload response:', response.data);
-      
       // Remove file from uploading state
       setUploadingFiles(prev => {
         const newSet = new Set(prev);
@@ -279,7 +241,7 @@ const Chat = () => {
         return newSet;
       });
       
-      // The message will be broadcasted via socket, so we don't need to add it manually
+      setMessages(prev => prev.some(m => m._id === response.data._id) ? prev : [...prev, response.data]);
     } catch (error) {
       console.error('Failed to upload file:', error);
       setError(`Failed to upload file: ${error.response?.data?.message || error.message}`);
@@ -436,8 +398,8 @@ const Chat = () => {
                       <p className="text-sm leading-relaxed">{message.content}</p>
                     ) : message.type === 'image' ? (
                       <div className="space-y-2">
-                        <img
-                          src={`http://localhost:8000${message.filePath}`}
+                        <PrivateImage
+                          src={message.filePath}
                           alt="Shared image"
                           className="max-w-full h-auto rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
                           onClick={() => {
@@ -446,14 +408,11 @@ const Chat = () => {
                           }}
                           onError={(e) => {
                             console.error('Image load error for:', message.filePath);
-                            console.error('Full image URL:', `http://localhost:8000${message.filePath}`);
-                            console.error('Message data:', message);
+                            console.error('Full image URL:', message.filePath);
+
                             e.target.style.display = 'none';
                             // Show error message
-                            e.target.nextSibling.textContent = `Failed to load image: ${message.fileName || 'Unknown file'}`;
-                          }}
-                          onLoad={() => {
-                            console.log('Image loaded successfully:', message.filePath);
+                            if (e.target.nextSibling) e.target.nextSibling.textContent = `Failed to load image: ${message.fileName || 'Unknown file'}`;
                           }}
                         />
                         {message.fileName && (
@@ -471,15 +430,14 @@ const Chat = () => {
                             </p>
                           )}
                         </div>
-                        <a
-                          href={`http://localhost:8000${message.filePath}`}
+                        <PrivateLink downloadName={message.fileName} href={message.filePath}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-emerald-600 hover:text-emerald-700 text-sm font-medium"
                           download
                         >
                           Download
-                        </a>
+                        </PrivateLink>
                       </div>
                     ) : null}
                     <p className={`text-xs mt-2 ${
@@ -599,10 +557,7 @@ const Chat = () => {
             {/* Download button */}
             <button
               onClick={() => {
-                const link = document.createElement('a');
-                link.href = `http://localhost:8000${selectedImage.filePath}`;
-                link.download = selectedImage.fileName || 'image';
-                link.click();
+                downloadPrivate(selectedImage.filePath, selectedImage.fileName || 'image').catch(() => setError('Unable to download image'));
               }}
               className="absolute top-4 right-16 text-white hover:text-gray-300 transition-colors z-10"
               title="Download image"
@@ -613,8 +568,8 @@ const Chat = () => {
             </button>
             
             {/* Image */}
-            <img
-              src={`http://localhost:8000${selectedImage.filePath}`}
+            <PrivateImage
+              src={selectedImage.filePath}
               alt={selectedImage.fileName || "Full size image"}
               className="max-w-full max-h-full object-contain rounded-lg"
             />
