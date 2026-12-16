@@ -55,3 +55,13 @@ Render Free can sleep, cold-start and exhaust included quotas. MongoDB-stored at
 The moved checkout now runs at http://localhost:8000 through npm run local. The launcher creates a dedicated persistent MongoDB database on 127.0.0.1:27018, binds the application to loopback, generates an ignored server environment and synthetic demo credentials, and refuses to seed an external or unrelated database. Credentials are in the ignored .local-data/demo-accounts.json file; database files and logs are also ignored.
 
 Verified against the actual running application: database health, administrator/doctor/student API and Chrome logins, approved doctor listing, appointment booking and approval, private-session access restrictions, administrator UI, and two-browser WebSocket chat. Local persistence uses .local-data/mongodb. The AI endpoint returns HTTP 503 because fresh Gemini credentials remain unconfigured; no live AI reply is claimed. Public Render deployment is still pending.
+
+## Atlas provisioning follow-up
+
+The Atlas organization now permits the connected client. A separate Neuro Connect project and a Free AWS cluster named neuro-connect were provisioned in Singapore. A new database user is restricted to readWrite on the neuro_connect database and scoped to this cluster. Network access currently permits only the deployment workstation IP; Render ranges will be added after service creation. No all-addresses access rule was added.
+
+Fresh database credentials, a new production JWT secret and generated cloud verification logins are stored exclusively in ignored .local-data files. No existing application database or exposed credential was reused.
+
+Production server verification against Atlas passed: account logins for all three roles, booking and approval, anonymous WebSocket chat, durable attachment storage, participant-only downloads and unauthorized session denial. The local application remains separate and running.
+
+Render deployment is awaiting its Codex connection or an API key because the browser-control runtime fails to start despite the user being signed in. A request for a single Node web service with plan explicitly set to free, Singapore region and server-side environment variables is prepared locally. No public URL or successful Render deployment is claimed.
