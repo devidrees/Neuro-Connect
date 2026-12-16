@@ -5,7 +5,7 @@ Date: 16 December 2026 (Asia/Calcutta).
 ## Live application and repository
 
 - Application: [Neuro Connect](https://neuro-connect-devidrees.onrender.com).
-- Hosting: Render web services, Free compute plan, Singapore; the original address remains active while a shorter address is reviewed.
+- Hosting: one active Render web service, Free compute plan, Singapore.
 - Database: dedicated MongoDB Atlas Free cluster, AWS Singapore.
 - Branch: [deployment-production](https://github.com/devidrees/Neuro-Connect/tree/deployment-production).
 - Pull request: [#2](https://github.com/devidrees/Neuro-Connect/pull/2), open for review.
@@ -17,11 +17,13 @@ Date: 16 December 2026 (Asia/Calcutta).
 
 No paid compute, disks, databases, trials or upgrades were enabled. Netlify is unnecessary for this single-service architecture.
 
-### Shorter address
+### Retired shorter-address attempt
 
-Render did not assign the requested neuroconnect.onrender.com hostname. It assigned [neuroconnect-4r2z.onrender.com](https://neuroconnect-4r2z.onrender.com) to the new Free service instead. This address is live and passed all 18 API/security/real-time checks and all 13 public Chrome checks using synthetic data on 16 December 2026.
+Render assigned neuroconnect-4r2z.onrender.com to the separate Free service created for the shorter-address attempt. It passed all 18 API/security/real-time checks and all 13 public Chrome checks using synthetic data before being retired at the owner's request on 16 December 2026.
 
-The new service is srv-dch33cqvcj2c739o36o0, deployment dep-dch33davcj2c739o38eg, Blueprint exs-dch3388u01pc73frug70, configured by deploy/render-neuroconnect.yaml. It uses the existing dedicated Atlas database, the same Singapore network ranges and a separately generated JWT secret. There are temporarily two Free services; neither was upgraded. The original service, README link and root render.yaml remain unchanged pending the owner's address choice. Do not sync the old Blueprint to the new service definition or stop the original service before choosing the primary address.
+The duplicate service srv-dch33cqvcj2c739o36o0 (neuroconnect) is suspended and no longer runs or serves traffic. Its separate deployment YAML was removed to prevent accidental recreation. Its Blueprint exs-dch3388u01pc73frug70 remains paused. Only the original srv-dch2rv2vcj2c739nb8dg (neuro-connect-devidrees) is active; the README and root render.yaml refer to it. The shared Atlas database was preserved.
+
+Permanent deletion of the suspended service still requires the Render Dashboard: the connector has no delete operation, and browser/Windows control failed to initialize. Open the duplicate service's Settings page and choose Delete Web Service to remove its remaining dashboard entry.
 
 ## Changes delivered
 
@@ -75,3 +77,4 @@ The local application remains available through npm run local at http://localhos
 4. Review Atlas organization-wide AI access after setup. The application uses its dedicated database user independently of the Codex connection. The temporary workstation /32 rule can be removed through Atlas when direct local administration is no longer needed.
 
 Render Free can sleep and cold-start; included runtime, bandwidth and build quotas still apply. Atlas Free storage and connection quotas constrain usage, and files are limited to 10 MiB each. This is a portfolio deployment using synthetic data, without clinical compliance certification, end-to-end encryption, malware scanning, automated retention or backup guarantees. Existing historical database records and disk uploads were not migrated.
+
