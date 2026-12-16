@@ -5,7 +5,7 @@ Date: 16 December 2026 (Asia/Calcutta).
 ## Live application and repository
 
 - Application: [Neuro Connect](https://neuro-connect-devidrees.onrender.com).
-- Hosting: one Render web service, Free compute plan, Singapore.
+- Hosting: Render web services, Free compute plan, Singapore; the original address remains active while a shorter address is reviewed.
 - Database: dedicated MongoDB Atlas Free cluster, AWS Singapore.
 - Branch: [deployment-production](https://github.com/devidrees/Neuro-Connect/tree/deployment-production).
 - Pull request: [#2](https://github.com/devidrees/Neuro-Connect/pull/2), open for review.
@@ -16,6 +16,12 @@ Date: 16 December 2026 (Asia/Calcutta).
 - [Render Blueprint](https://dashboard.render.com/blueprint/exs-dch2rpks728c73bnkac0).
 
 No paid compute, disks, databases, trials or upgrades were enabled. Netlify is unnecessary for this single-service architecture.
+
+### Shorter address
+
+Render did not assign the requested neuroconnect.onrender.com hostname. It assigned [neuroconnect-4r2z.onrender.com](https://neuroconnect-4r2z.onrender.com) to the new Free service instead. This address is live and passed all 18 API/security/real-time checks and all 13 public Chrome checks using synthetic data on 16 December 2026.
+
+The new service is srv-dch33cqvcj2c739o36o0, deployment dep-dch33davcj2c739o38eg, Blueprint exs-dch3388u01pc73frug70, configured by deploy/render-neuroconnect.yaml. It uses the existing dedicated Atlas database, the same Singapore network ranges and a separately generated JWT secret. There are temporarily two Free services; neither was upgraded. The original service, README link and root render.yaml remain unchanged pending the owner's address choice. Do not sync the old Blueprint to the new service definition or stop the original service before choosing the primary address.
 
 ## Changes delivered
 
