@@ -15,3 +15,6 @@ test-results/
 **/server/server/uploads/
 .DS_Store
 .vscode/
+
+# Local demo database, credentials and process logs
+.local-data/

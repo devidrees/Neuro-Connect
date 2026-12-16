@@ -30,7 +30,22 @@ Neuro-Connect/
   render.yaml               Single-service free Render configuration
 ```
 
-## Local setup
+## Run a local demo
+
+From the repository root, run:
+
+```powershell
+npm run install:app
+npm run local
+```
+
+Open [http://localhost:8000](http://localhost:8000). The local command builds the client, generates an ignored server/.env when needed, starts a dedicated MongoDB on loopback port 27018, and creates synthetic student, doctor and administrator accounts. Their generated passwords are stored only in the ignored .local-data/demo-accounts.json file. Sessions, messages and uploads persist in .local-data/mongodb across restarts. Keep the terminal running; Ctrl+C stops processes started by the command.
+
+This command refuses production settings and external database URLs, and checks database ownership before creating demo accounts. It binds the web app and database to this computer only. An existing application on port 8000 must be stopped before starting another instance. The first run may download a free MongoDB binary if one is not already cached.
+
+For live AI replies, add fresh GEMINI_API_KEY and GEMINI_MODEL values to App/Neuro-Connect-Code/server/.env and restart. No AI credentials are generated or reused.
+
+## Manual local setup
 
 Use Node.js 22.22 or later in the Node 22 line, npm, and a local MongoDB instance or a fresh MongoDB Atlas Free cluster. From PowerShell:
 
@@ -61,6 +76,7 @@ To create the first administrator, set ADMIN_EMAIL and a unique ADMIN_PASSWORD o
 | MONGODB_URI | Server only | Required database connection; use a fresh database credential. |
 | JWT_SECRET | Server only | Required random signing secret, at least 32 characters. |
 | PORT | Server | HTTP and Socket.IO port; defaults to 8000 locally. Render supplies it. |
+| HOST | Server | Bind address; local demo enforces 127.0.0.1. Deployment defaults to 0.0.0.0. |
 | NODE_ENV | Server | Set to production on Render. |
 | CLIENT_URL | Server | Optional comma-separated exact allowed origins. Render's own URL is allowed automatically. |
 | GEMINI_API_KEY, GEMINI_MODEL | Server only | Fresh key and currently available model. Missing configuration returns HTTP 503 without exposing secrets. |

@@ -8,7 +8,7 @@ try {
   });
   const { server, io } = createApplication();
   const port = Number(process.env.PORT || 8000);
-  server.listen(port, "0.0.0.0", () =>
+  server.listen(port, process.env.HOST || "0.0.0.0", () =>
     console.log("Neuro Connect listening on port " + port),
   );
   const close = () => {

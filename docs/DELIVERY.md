@@ -4,7 +4,7 @@ Date: 16 December 2026 (Asia/Calcutta).
 
 ## Deployment and repository
 
-- Workspace: C:/Users/devid/Desktop/Neuro-Connect.
+- Workspace: C:/Users/devid/Desktop/Projects/Neuro-Connect.
 - Branch: [deployment-production](https://github.com/devidrees/Neuro-Connect/tree/deployment-production).
 - Live URL: unavailable; no successful public deployment is claimed.
 - Pull request: [#2 — Secure Neuro Connect and prepare free Render deployment](https://github.com/devidrees/Neuro-Connect/pull/2).
@@ -49,3 +49,9 @@ Live Atlas connectivity, live Gemini replies and public Render routing/WebSocket
 ## Remaining limits
 
 Render Free can sleep, cold-start and exhaust included quotas. MongoDB-stored attachments consume the Atlas Free storage budget. No live availability or clinical compliance is guaranteed. Old database records and disk uploads have not been migrated; a fresh portfolio database is the recommended starting point. Original historical credentials and files remain in existing Git history until the owner handles rotation and any approved cleanup.
+
+## Local runtime follow-up
+
+The moved checkout now runs at http://localhost:8000 through npm run local. The launcher creates a dedicated persistent MongoDB database on 127.0.0.1:27018, binds the application to loopback, generates an ignored server environment and synthetic demo credentials, and refuses to seed an external or unrelated database. Credentials are in the ignored .local-data/demo-accounts.json file; database files and logs are also ignored.
+
+Verified against the actual running application: database health, administrator/doctor/student API and Chrome logins, approved doctor listing, appointment booking and approval, private-session access restrictions, administrator UI, and two-browser WebSocket chat. Local persistence uses .local-data/mongodb. The AI endpoint returns HTTP 503 because fresh Gemini credentials remain unconfigured; no live AI reply is claimed. Public Render deployment is still pending.
