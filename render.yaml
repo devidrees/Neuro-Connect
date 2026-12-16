@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: neuro-connect
+    name: neuro-connect-devidrees
     runtime: node
     plan: free
+    region: singapore
     branch: deployment-production
     rootDir: App/Neuro-Connect-Code
     buildCommand: npm ci --include=dev && npm ci --prefix server --omit=dev && npm run build
@@ -14,11 +15,10 @@ services:
         value: 22.22.0
       - key: NODE_ENV
         value: production
+      - key: HOST
+        value: 0.0.0.0
       - key: JWT_SECRET
         generateValue: true
       - key: MONGODB_URI
         sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: GEMINI_MODEL
-        sync: false
+# Optional: add fresh GEMINI_API_KEY and GEMINI_MODEL in the service Environment settings.
