@@ -21,4 +21,6 @@ services:
         generateValue: true
       - key: MONGODB_URI
         sync: false
+      - key: ADMIN_EMAIL
+        sync: false
 # Optional: add fresh GEMINI_API_KEY and GEMINI_MODEL in the service Environment settings.

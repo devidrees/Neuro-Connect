@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import { MongoMemoryServer } from "mongodb-memory-server";
@@ -12,6 +12,7 @@ import Session from "../models/Session.js";
 import Message from "../models/Message.js";
 import Upload from "../models/Upload.js";
 import { validateConfig, allowOrigin } from "../config.js";
+import { prepareAdmin } from "../adminSetup.js";
 let mongo,
   server,
   io,
@@ -25,6 +26,8 @@ let mongo,
   studentSocket,
   doctorSocket;
 const password = "Synthetic-test-password!";
+const adminAddress = "admin@example.test";
+const setupCode = randomBytes(32).toString("hex");
 const credentials = (role, email) => ({
   name: "Synthetic " + role,
   email,
@@ -56,7 +59,14 @@ async function api(
   const data = res.headers.get("content-type")?.includes("application/json")
     ? await res.json()
     : await res.text();
-  return { status: res.status, data, headers: res.headers };
+  const cookie = res.headers.get("set-cookie")?.split(";")[0];
+  return {
+    status: res.status,
+    data,
+    headers: res.headers,
+    cookie,
+    token: cookie?.split("=")[1],
+  };
 }
 const form = (fields, file, field = "file") => {
   const data = new FormData();
@@ -97,6 +107,14 @@ before(
   async () => {
     process.env.JWT_SECRET = randomBytes(48).toString("hex");
     process.env.NODE_ENV = "production";
+    process.env.ADMIN_EMAIL = adminAddress;
+    process.env.ADMIN_MIGRATE_FROM = "previous@example.test";
+    process.env.ADMIN_SETUP_HASH = createHash("sha256")
+      .update(adminAddress + ":" + setupCode)
+      .digest("hex");
+    process.env.ADMIN_SETUP_EXPIRES_AT = new Date(
+      Date.now() + 600000,
+    ).toISOString();
     delete process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_MODEL;
     mongo = await MongoMemoryServer.create({
@@ -113,14 +131,11 @@ before(
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     base = "http://127.0.0.1:" + server.address().port;
     process.env.CLIENT_URL = base;
-    const user = await User.create({
-      ...credentials("admin", "admin@example.test"),
+    await User.create({
+      ...credentials("admin", process.env.ADMIN_MIGRATE_FROM),
       isActive: true,
     });
-    admin = {
-      id: String(user._id),
-      token: jwt.sign({ id: user._id }, process.env.JWT_SECRET),
-    };
+    await prepareAdmin();
   },
   { timeout: 240000 },
 );
@@ -141,6 +156,9 @@ test("production configuration fails closed and CORS rejects unlisted origins", 
   process.env.JWT_SECRET = "short";
   assert.throws(validateConfig, /JWT_SECRET/);
   process.env.JWT_SECRET = secret;
+  delete process.env.ADMIN_EMAIL;
+  assert.throws(validateConfig, /ADMIN_EMAIL/);
+  process.env.ADMIN_EMAIL = adminAddress;
 });
 // Set an isolated URI for config validation, never a real Atlas connection.
 process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/unused_synthetic_config";
@@ -161,6 +179,94 @@ test("health, SPA deep links and API 404 routing", async () => {
     null,
   );
   assert.equal(allowOrigin("https://untrusted.example"), false);
+});
+test("only the invited admin can activate once, including concurrent submissions and restarts", async () => {
+  const activate = (changes = {}) =>
+    api("/api/auth/admin-setup", {
+      body: {
+        email: " ADMIN@example.test ",
+        code: setupCode,
+        password,
+        ...changes,
+      },
+    });
+  for (const email of [adminAddress, process.env.ADMIN_MIGRATE_FROM]) {
+    assert.equal(
+      (await api("/api/auth/login", { body: { email, password } })).status,
+      401,
+    );
+  }
+  assert.equal(
+    (
+      await api("/api/auth/register", {
+        body: credentials("student", "  ADMIN@example.test "),
+      })
+    ).status,
+    409,
+  );
+  assert.equal((await activate({ code: "0".repeat(64) })).status, 403);
+  assert.equal(
+    (await activate({ email: "somebody@example.test" })).status,
+    403,
+  );
+  assert.equal((await activate({ password: "short" })).status, 400);
+  const expiry = process.env.ADMIN_SETUP_EXPIRES_AT;
+  process.env.ADMIN_SETUP_EXPIRES_AT = new Date(0).toISOString();
+  assert.equal((await activate()).status, 403);
+  process.env.ADMIN_SETUP_EXPIRES_AT = expiry;
+  const results = await Promise.all([activate(), activate()]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 403]);
+  const result = results.find((r) => r.status === 200);
+  assert.equal(result.data.user.role, "admin");
+  assert.equal(result.data.token, undefined);
+  assert.equal(result.data.user.password, undefined);
+  assert.equal(result.data.user.adminSetupPending, undefined);
+  assert.match(
+    result.headers.get("set-cookie"),
+    /__Host-neuro-session=.*HttpOnly; Secure; SameSite=Strict/,
+  );
+  const claims = jwt.verify(result.token, process.env.JWT_SECRET, {
+    issuer: "neuro-connect",
+    audience: "neuro-connect-app",
+  });
+  assert.equal(claims.exp - claims.iat, 1800);
+  assert.equal(claims.sub, result.data.user.id);
+  await prepareAdmin();
+  assert.equal((await activate()).status, 403);
+  assert.equal(await User.countDocuments({ role: "admin" }), 1);
+  await assert.rejects(
+    User.create(credentials("admin", "second@example.test")),
+    { code: 11000 },
+  );
+  const headers = { Cookie: result.cookie, Origin: base };
+  assert.equal((await api("/api/admin/stats", { headers })).status, 200);
+  process.env.ADMIN_EMAIL = "replacement@example.test";
+  assert.equal((await api("/api/admin/stats", { headers })).status, 401);
+  assert.equal(
+    (await api("/api/auth/login", { body: { email: adminAddress, password } }))
+      .status,
+    401,
+  );
+  process.env.ADMIN_EMAIL = adminAddress;
+  assert.equal(
+    (
+      await api("/api/auth/logout", {
+        method: "POST",
+        headers: { ...headers, Origin: "https://evil.example" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await api("/api/auth/logout", { method: "POST", headers })).status,
+    204,
+  );
+  assert.equal((await api("/api/admin/health", { headers })).status, 401);
+  const login = await api("/api/auth/login", {
+    body: { email: adminAddress, password },
+  });
+  assert.equal(login.status, 200);
+  admin = { ...login.data.user, token: login.token };
 });
 test("registration normalizes emails, hashes passwords and rejects admin escalation", async () => {
   assert.equal(
@@ -186,7 +292,7 @@ test("registration normalizes emails, hashes passwords and rejects admin escalat
     body: credentials("student", "  STUDENT@EXAMPLE.TEST  "),
   });
   assert.equal(result.status, 201);
-  student = { ...result.data.user, token: result.data.token };
+  student = { ...result.data.user, token: result.token };
   const user = await User.findById(student.id);
   assert.notEqual(user.password, password);
   assert.equal(await user.comparePassword(password), true);
@@ -201,7 +307,7 @@ test("registration normalizes emails, hashes passwords and rejects admin escalat
   const other = await api("/api/auth/register", {
     body: credentials("student", "outsider@example.test"),
   });
-  outsider = { ...other.data.user, token: other.data.token };
+  outsider = { ...other.data.user, token: other.token };
   assert.equal(
     (await api("/api/auth/login", { body: { email: { $ne: null }, password } }))
       .status,
@@ -246,7 +352,7 @@ test("doctor registration, private documents and admin verification", async () =
   );
   const result = await api("/api/auth/register", { body });
   assert.equal(result.status, 201);
-  doctor = { ...result.data.user, token: result.data.token };
+  doctor = { ...result.data.user, token: result.token };
   const doc = result.data.user.documents[0].path;
   assert.equal((await api(doc)).status, 401);
   assert.equal((await api(doc, { token: student.token })).status, 403);
@@ -295,6 +401,46 @@ test("doctor registration, private documents and admin verification", async () =
     (await api("/api/users/" + student.id, { token: outsider.token })).status,
     403,
   );
+});
+test("logout disconnects sockets, revokes the cookie and leaves separate sessions usable", async () => {
+  const login = await api("/api/auth/login", {
+    body: { email: student.email, password },
+  });
+  const headers = { Cookie: login.cookie, Origin: base };
+  const socket = connect(base, {
+    autoConnect: false,
+    extraHeaders: headers,
+    transports: ["websocket"],
+    reconnection: false,
+  });
+  const ready = wait(socket, "connect");
+  socket.connect();
+  await ready;
+  const closed = wait(socket, "disconnect");
+  assert.equal(
+    (await api("/api/auth/logout", { method: "POST", headers })).status,
+    204,
+  );
+  await closed;
+  assert.equal((await api("/api/auth/me", { token: login.token })).status, 401);
+  assert.equal(
+    (await api("/api/auth/me", { token: student.token })).status,
+    200,
+  );
+  const payload = jwt.decode(student.token);
+  const { exp, ...withoutExpiry } = payload;
+  const noExpiry = jwt.sign(withoutExpiry, process.env.JWT_SECRET);
+  assert.equal((await api("/api/auth/me", { token: noExpiry })).status, 401);
+  for (const change of [
+    { aud: "wrong" },
+    { iss: "wrong" },
+    { exp: 0 },
+    { jti: "unknown" },
+    { role: "admin" },
+  ]) {
+    const token = jwt.sign({ ...payload, ...change }, process.env.JWT_SECRET);
+    assert.equal((await api("/api/auth/me", { token })).status, 401);
+  }
 });
 test("multiple session requests, valid transitions and anonymous identity protection", async () => {
   const details = {

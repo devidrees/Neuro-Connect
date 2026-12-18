@@ -1,27 +1,26 @@
 import "./config.js";
 import mongoose from "mongoose";
 import User from "./models/User.js";
-import { validateConfig } from "./config.js";
+import { validateConfig, adminEmail } from "./config.js";
 try {
   validateConfig();
-  const {
-    ADMIN_EMAIL,
-    ADMIN_PASSWORD,
-    ADMIN_NAME = "Administrator",
-  } = process.env;
+  const { ADMIN_PASSWORD, ADMIN_NAME = "Administrator" } = process.env;
   if (
-    !ADMIN_EMAIL ||
+    !adminEmail() ||
     !ADMIN_PASSWORD ||
-    ADMIN_PASSWORD.length < 12 ||
-    ADMIN_PASSWORD.length > 72
+    ADMIN_PASSWORD.trim().length < 15 ||
+    Buffer.byteLength(ADMIN_PASSWORD) > 72
   )
-    throw new Error("Set ADMIN_EMAIL and a 12 to 72 character ADMIN_PASSWORD");
+    throw new Error(
+      "Set ADMIN_EMAIL and ADMIN_PASSWORD (at least 15 characters, at most 72 bytes)",
+    );
   await mongoose.connect(process.env.MONGODB_URI);
-  if (await User.exists({ email: ADMIN_EMAIL.trim().toLowerCase() }))
+  await User.init();
+  if (await User.exists({ $or: [{ email: adminEmail() }, { role: "admin" }] }))
     throw new Error("Account already exists; refusing to overwrite");
   await User.create({
     name: ADMIN_NAME,
-    email: ADMIN_EMAIL,
+    email: adminEmail(),
     password: ADMIN_PASSWORD,
     role: "admin",
     isActive: true,

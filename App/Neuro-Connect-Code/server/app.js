@@ -53,6 +53,19 @@ export function createApplication() {
       credentials: true,
     }),
   );
+  app.use("/api", (req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    const origin = req.get("Origin");
+    if (
+      !allowOrigin(origin) ||
+      (!origin &&
+        req.headers.cookie &&
+        req.get("X-Requested-With") !== "XMLHttpRequest")
+    )
+      return res.status(403).json({ message: "Untrusted request origin" });
+    next();
+  });
   app.use(express.json({ limit: "100kb" }));
   app.use(express.urlencoded({ extended: false, limit: "100kb" }));
   app.get("/api/health", (req, res) =>
@@ -80,6 +93,8 @@ export function createApplication() {
     maxHttpBufferSize: 65536,
   });
   app.locals.broadcastMessage = (id) => broadcast(io, id);
+  app.locals.disconnectSession = (id) =>
+    io.in("login:" + id).disconnectSockets(true);
   for (const [prefix, router] of Object.entries({
     auth: authRoutes,
     users: userRoutes,

@@ -1,13 +1,21 @@
 import { chromium, expect } from "@playwright/test";
 import { MongoMemoryServer } from "../server/node_modules/mongodb-memory-server/index.js";
 import mongoose from "../server/node_modules/mongoose/index.js";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createApplication } from "../server/app.js";
-import User from "../server/models/User.js";
+import { prepareAdmin } from "../server/adminSetup.js";
 import Session from "../server/models/Session.js";
 process.env.NODE_ENV = "production";
 process.env.JWT_SECRET = randomBytes(48).toString("hex");
+const setupCode = randomBytes(32).toString("hex");
+process.env.ADMIN_EMAIL = "admin@example.test";
+process.env.ADMIN_SETUP_HASH = createHash("sha256")
+  .update(process.env.ADMIN_EMAIL + ":" + setupCode)
+  .digest("hex");
+process.env.ADMIN_SETUP_EXPIRES_AT = new Date(
+  Date.now() + 600000,
+).toISOString();
 delete process.env.GEMINI_API_KEY;
 delete process.env.GEMINI_MODEL;
 let mongo, browser, server, io;
@@ -23,13 +31,7 @@ try {
     instance: { dbName: "neuro_connect_synthetic_browser" },
   });
   await mongoose.connect(mongo.getUri());
-  await User.create({
-    name: "Synthetic Admin",
-    email: "admin@example.test",
-    password,
-    role: "admin",
-    isActive: true,
-  });
+  await prepareAdmin();
   ({ server, io } = createApplication());
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + server.address().port;
@@ -52,7 +54,9 @@ try {
     await page.locator("#email").fill(email);
     await page.locator("#password").fill(password);
     await page.locator("button[type=submit]").click();
-    await expect(page).toHaveURL(base + "/dashboard");
+    await expect(page).toHaveURL(
+      base + (email === process.env.ADMIN_EMAIL ? "/admin" : "/dashboard"),
+    );
   };
   const register = async (page, name, email, doctor = false) => {
     await page.goto(base + "/register");
@@ -73,13 +77,11 @@ try {
     }))
       await page.locator("#" + id).fill(value);
     if (doctor)
-      await page
-        .locator("#documents")
-        .setInputFiles({
-          name: "synthetic-license.pdf",
-          mimeType: "application/pdf",
-          buffer: Buffer.from("%PDF-1.4 Synthetic test license"),
-        });
+      await page.locator("#documents").setInputFiles({
+        name: "synthetic-license.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.4 Synthetic test license"),
+      });
     await page.locator("button[type=submit]").click();
     await expect(page).toHaveURL(base + "/dashboard");
   };
@@ -96,6 +98,25 @@ try {
   ).toBeVisible();
   pass("doctor registration with a private verification document");
   const admin = await createPage();
+  await admin.goto(base + "/admin/setup#" + setupCode);
+  await expect(admin).toHaveURL(base + "/admin/setup");
+  await admin.locator("#email").fill(process.env.ADMIN_EMAIL);
+  await admin.locator("#password").fill(password);
+  await admin.locator("#confirmPassword").fill(password);
+  await admin.locator("button[type=submit]").click();
+  await expect(admin).toHaveURL(base + "/admin");
+  await expect(
+    admin.getByRole("button", { name: "Overview", exact: true }),
+  ).toBeVisible();
+  expect(await admin.evaluate(() => localStorage.getItem("token"))).toBeNull();
+  expect(await admin.evaluate(() => document.cookie)).not.toContain(
+    "neuro-session",
+  );
+  await admin.getByRole("button", { name: "Logout", exact: true }).click();
+  await expect(admin).toHaveURL(base + "/");
+  await admin.goto(base + "/admin");
+  await expect(admin).toHaveURL(base + "/login");
+  pass("single-use admin setup, protected cookie and logout");
   await login(admin, "admin@example.test");
   await admin.goto(base + "/admin");
   await admin.getByRole("button", { name: /Pending Approvals/ }).click();
@@ -170,13 +191,11 @@ try {
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB1sAAAAASUVORK5CYII=",
     "base64",
   );
-  await student
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "synthetic-image.png",
-      mimeType: "image/png",
-      buffer: png,
-    });
+  await student.locator("input[type=file]").setInputFiles({
+    name: "synthetic-image.png",
+    mimeType: "image/png",
+    buffer: png,
+  });
   await expect(doctor.locator('img[alt="Shared image"]')).toBeVisible();
   expect(
     await doctor
@@ -184,13 +203,11 @@ try {
       .evaluate((img) => img.naturalWidth),
   ).toBeGreaterThan(0);
   pass("protected image upload and authenticated rendering");
-  await student
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "synthetic-note.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from("Synthetic browser note"),
-    });
+  await student.locator("input[type=file]").setInputFiles({
+    name: "synthetic-note.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Synthetic browser note"),
+  });
   await expect(
     doctor.getByText("synthetic-note.txt", { exact: true }),
   ).toBeVisible();
