@@ -8,7 +8,14 @@ export function validateConfig() {
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required");
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)
     throw new Error("JWT_SECRET must contain at least 32 characters");
+  if (
+    (process.env.NODE_ENV === "production" || adminEmail()) &&
+    !/^[^\s,@;]+@[^\s,@;]+\.[^\s,@;]+$/.test(adminEmail())
+  )
+    throw new Error("A single ADMIN_EMAIL is required");
 }
+export const adminEmail = () =>
+  process.env.ADMIN_EMAIL?.trim().toLowerCase() || "";
 export const origins = () =>
   (process.env.CLIENT_URL || "")
     .split(",")

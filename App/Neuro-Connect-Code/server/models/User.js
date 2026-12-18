@@ -25,6 +25,7 @@ const userSchema = new mongoose.Schema(
       enum: ["student", "doctor", "admin"],
       default: "student",
     },
+    adminSetupPending: { type: Boolean, select: false },
     profileImage: {
       type: String,
       default: "",
@@ -84,11 +85,17 @@ const userSchema = new mongoose.Schema(
   },
 );
 
-// Hash password before saving
+userSchema.index(
+  { role: 1 },
+  { unique: true, partialFilterExpression: { role: "admin" } },
+);
+
+export const hashPassword = (password) => bcrypt.hash(password, 12);
+
 userSchema.pre("save", async function () {
   if (!this.isModified("password")) return;
 
-  this.password = await bcrypt.hash(this.password, 12);
+  this.password = await hashPassword(this.password);
 });
 
 // Compare password method

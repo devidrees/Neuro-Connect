@@ -1,9 +1,9 @@
 import Message from "../models/Message.js";
 import Session from "../models/Session.js";
-import { tokenUser } from "../middleware/auth.js";
+import { sessionToken, tokenIdentity } from "../middleware/auth.js";
 import { participant, messageView } from "../privacy.js";
 async function access(socket, id, approved = false) {
-  const user = await tokenUser(socket.handshake.auth.token);
+  const { user } = await tokenIdentity(socket.sessionToken);
   if (
     user.role === "doctor" &&
     (!user.isActive || user.verificationStatus !== "approved")
@@ -38,7 +38,12 @@ export async function broadcast(io, messageId) {
 export default function socketHandler(io) {
   io.use(async (socket, next) => {
     try {
-      socket.user = await tokenUser(socket.handshake.auth.token);
+      socket.sessionToken =
+        socket.handshake.auth?.token || sessionToken(socket.handshake.headers);
+      const { user, claims } = await tokenIdentity(socket.sessionToken);
+      socket.user = user;
+      socket.sessionId = claims.jti;
+      socket.expiresAt = claims.exp * 1000;
       if (
         socket.user.role === "doctor" &&
         (!socket.user.isActive || socket.user.verificationStatus !== "approved")
@@ -50,6 +55,12 @@ export default function socketHandler(io) {
     }
   });
   io.on("connection", (socket) => {
+    socket.join("login:" + socket.sessionId);
+    const expiry = setTimeout(
+      () => socket.disconnect(true),
+      socket.expiresAt - Date.now(),
+    );
+    socket.once("disconnect", () => clearTimeout(expiry));
     let windowStart = Date.now(),
       count = 0;
     const safe = (fn) => async (data) => {

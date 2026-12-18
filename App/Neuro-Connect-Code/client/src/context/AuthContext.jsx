@@ -15,42 +15,39 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Set axios defaults
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-    }
-  }, []);
-
-  // Check for existing token on app load
-  useEffect(() => {
-    const initializeAuth = async () => {
-      const token = localStorage.getItem('token');
-      if (token) {
-        try {
-          const response = await axios.get('/api/auth/me');
-          setUser({ ...response.data, id: response.data.id || response.data._id });
-        } catch (error) {
-          console.error('Token validation failed:', error);
-          localStorage.removeItem('token');
-          delete axios.defaults.headers.common['Authorization'];
-        }
-      }
-      setLoading(false);
+    // Discard any bearer token left by the previous client.
+    localStorage.removeItem('token');
+    const controller = new AbortController();
+    const interceptor = axios.interceptors.response.use(undefined, (error) => {
+      if (error.response?.status === 401) setUser(null);
+      return Promise.reject(error);
+    });
+    axios.get('/api/auth/me', { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setUser(data); })
+      .catch(() => { if (!controller.signal.aborted) setUser(null); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    const sync = (event) => {
+      if (event.key === 'auth-change') window.location.reload();
     };
-
-    initializeAuth();
+    window.addEventListener('storage', sync);
+    return () => {
+      controller.abort();
+      axios.interceptors.response.eject(interceptor);
+      window.removeEventListener('storage', sync);
+    };
   }, []);
 
-  const login = async (email, password) => {
+  const updateIdentity = (identity) => {
+    setUser(identity);
+    localStorage.setItem('auth-change', String(Date.now()));
+  };
+
+  const login = async (email, password, code) => {
     try {
-      const response = await axios.post('/api/auth/login', { email, password });
-      const { user, token } = response.data;
-      
-      localStorage.setItem('token', token);
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      setUser(user);
+      const route = code ? '/api/auth/admin-setup' : '/api/auth/login';
+      const { data: { user } } = await axios.post(route, { email, password, code });
+      updateIdentity(user);
       
       return { success: true, user };
     } catch (error) {
@@ -85,11 +82,8 @@ export const AuthProvider = ({ children }) => {
         },
       });
       
-      const { user, token } = response.data;
-      
-      localStorage.setItem('token', token);
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      setUser(user);
+      const { user } = response.data;
+      updateIdentity(user);
       
       return { success: true, user, message: response.data.message };
     } catch (error) {
@@ -100,10 +94,9 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const logout = () => {
-    localStorage.removeItem('token');
-    delete axios.defaults.headers.common['Authorization'];
-    setUser(null);
+  const logout = async () => {
+    await axios.post('/api/auth/logout');
+    updateIdentity(null);
   };
 
   const value = {

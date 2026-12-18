@@ -63,14 +63,8 @@ const Chat = () => {
 
   useEffect(() => {
     // Initialize socket connection
-    const token = localStorage.getItem('token');
-    if (!token) {
-      setError('Authentication required');
-      return;
-    }
-
     const newSocket = io(SOCKET_ORIGIN, {
-      auth: { token },
+      withCredentials: true,
       transports: ['websocket', 'polling']
     });
 

@@ -14,15 +14,25 @@ The old public upload mount exposed chat attachments and doctor verification doc
 
 Existing public history can still contain those upload artifacts and screenshots. The owner should review their contents for personal data and decide whether repository-history cleanup and provider cache removal are required. This work does not claim that historical exposure has been erased.
 
-New files are stored in the MongoDB uploads collection, never in a public static directory. Requests to /api/files/:id require a valid JWT and an authorization check. Chat files require session membership; verification documents require their owner or an administrator; post images are available to authenticated users. JWTs are never included in download URLs. The browser retrieves protected bytes using Authorization headers and displays temporary blob URLs.
+New files are stored in the MongoDB uploads collection, never in a public static directory. Requests to /api/files/:id require a valid JWT and an authorization check. Chat files require session membership. Verification documents require their owner or the administrator. Authenticated users can view post images. The browser retrieves protected bytes with its session cookie and displays temporary blob URLs.
 
 Anonymous sessions redact student identity from doctor-facing API and Socket.IO payloads. Students can still identify themselves through message text or file names, and application operators with database access retain the underlying account references. This is an alias feature, not anonymity from the database operator.
+
+## Sign-in and administrator setup
+
+The server reserves the normalized ADMIN_EMAIL address. Public registration cannot create an administrator or claim that address. A partial unique index limits the database to one administrator. Login and every authenticated request check the current role and configured address.
+
+For first sign-in, generate 32 cryptographically random bytes as lowercase hex. Set ADMIN_SETUP_HASH to the SHA-256 hex digest of the normalized address, a colon and that code. Set ADMIN_SETUP_EXPIRES_AT to a short UTC deadline. To transfer an existing demo admin, set ADMIN_MIGRATE_FROM to its exact email. The server replaces its password and disables the account until activation. It refuses to promote a public account. Provide the owner a private /admin/setup link with the code in the URL fragment over a trusted channel. Anyone with the unused link and address can activate the account. This flow relies on private delivery of the link for identity verification.
+
+The setup form removes the fragment from browser history and accepts one new password. Activation consumes the invitation atomically. Reissuing an expired invitation for a pending account requires a new digest and deadline. After activation, the owner signs in at /login. Keep ADMIN_EMAIL configured. Setup variables can be removed after activation.
+
+The server issues signed JWTs in HttpOnly, SameSite=Strict cookies with Secure and the __Host- prefix in production. Administrator sessions last 30 minutes and other sessions last two hours. API and Socket.IO access checks require valid issuer, audience, subject, expiration, role and an active login record. Logout removes that record and disconnects the session's sockets. Key rotation invalidates all sessions.
 
 ## Operational limits
 
 The server fails to start without MONGODB_URI and a sufficiently long JWT_SECRET. Production origin checks apply to HTTP and Socket.IO. Rate limits, input limits, upload type checks, common binary signature checks and response security headers are enabled. Approved-doctor status and account activity are checked during sensitive operations, including events on an already connected socket.
 
-JWTs retain the application's localStorage storage model and expire after 24 hours; password changes do not provide per-token revocation. Key rotation invalidates all sessions. There is no malware scanning, end-to-end encryption, automated retention policy or clinical compliance certification. Existing uploads are not migrated automatically. Use a fresh application database for the portfolio deployment and synthetic data only.
+There is no malware scanning, end-to-end encryption, automated retention policy or clinical compliance certification. Existing uploads are not migrated automatically. Use a fresh application database for the portfolio deployment and synthetic data only.
 
 AI messages are sent from the server to Google Gemini; the UI discloses this. Gemini API keys remain server-side. The AI integration is educational support and is not a clinical service. Provider errors are returned without key material or upstream response bodies.
 

@@ -185,7 +185,7 @@ try {
     ? JSON.parse(await fs.readFile(accountPath, "utf8"))
     : null;
   if (!accounts) {
-    accounts = ["admin", "doctor", "student"].map((role) => ({
+    accounts = ["doctor", "student"].map((role) => ({
       role,
       email: role + "@neuroconnect.test",
       password: randomBytes(18).toString("base64url"),
@@ -194,8 +194,9 @@ try {
       mode: 0o600,
     });
   }
-  let adminId;
   for (const account of accounts) {
+    // Older local credential files can contain a retired demo administrator.
+    if (!["student", "doctor"].includes(account.role)) continue;
     let user = await User.findOne({ email: account.email });
     if (!user) {
       user = await User.create({
@@ -209,7 +210,6 @@ try {
               qualifications: "Synthetic demo qualification",
               experience: 0,
               licenseNumber: "SYNTHETIC-DEMO-ONLY",
-              verifiedBy: adminId,
               verificationDate: new Date(),
             }
           : {}),
@@ -219,7 +219,6 @@ try {
       throw new Error(
         "A demo account password has changed. Existing data was preserved; update your local credentials file to continue.",
       );
-    if (account.role === "admin") adminId = user._id;
   }
   const doctor = await User.findOne({ email: "doctor@neuroconnect.test" });
   if (
