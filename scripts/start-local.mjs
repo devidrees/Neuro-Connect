@@ -216,8 +216,8 @@ try {
       });
     }
     if (!(await user.comparePassword(account.password)))
-      throw new Error(
-        "A demo account password has changed. Existing data was preserved; update your local credentials file to continue.",
+      console.warn(
+        "A demo password has changed. Use the current password for that account.",
       );
   }
   const doctor = await User.findOne({ email: "doctor@neuroconnect.test" });

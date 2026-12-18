@@ -40,7 +40,11 @@ export async function prepareAdmin() {
   await LoginSession.deleteMany({ user: existing._id });
   const result = await User.updateOne(
     { _id: existing._id, email: previous, role: "admin" },
-    { $set: { ...fields, password: await hashPassword(unusablePassword) } },
+    {
+      $set: { ...fields, password: await hashPassword(unusablePassword) },
+      $unset: { recoveryCodeHash: 1 },
+      $inc: { sessionVersion: 1 },
+    },
   );
   if (!result.matchedCount)
     throw new Error("Administrator changed during setup");
@@ -73,5 +77,5 @@ export async function activateAdmin(email, code, password) {
       $unset: { adminSetupPending: 1 },
     },
     { returnDocument: "after" },
-  );
+  ).select("+sessionVersion");
 }

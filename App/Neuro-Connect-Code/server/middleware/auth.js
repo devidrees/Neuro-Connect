@@ -35,7 +35,11 @@ export async function issueSession(res, user) {
   const lifetime = user.role === "admin" ? 1800 : 7200;
   const jti = randomUUID();
   const token = jwt.sign(
-    { role: user.role, ...(user.role === "admin" && { email: user.email }) },
+    {
+      role: user.role,
+      version: user.sessionVersion ?? 0,
+      ...(user.role === "admin" && { email: user.email }),
+    },
     process.env.JWT_SECRET,
     {
       algorithm: "HS256",
@@ -90,7 +94,7 @@ export async function endSession(req, res) {
 export async function tokenIdentity(token) {
   const claims = verifyToken(token);
   const [user, active] = await Promise.all([
-    User.findById(claims.sub).select("-password"),
+    User.findById(claims.sub).select("-password +sessionVersion"),
     LoginSession.exists({
       _id: claims.jti,
       user: claims.sub,
@@ -100,6 +104,7 @@ export async function tokenIdentity(token) {
   if (
     !active ||
     !user ||
+    (claims.version ?? 0) !== (user.sessionVersion ?? 0) ||
     user.role !== claims.role ||
     !allowedIdentity(user) ||
     (user.role === "admin" && claims.email !== user.email) ||

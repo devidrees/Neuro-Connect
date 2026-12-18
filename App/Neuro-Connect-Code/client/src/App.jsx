@@ -7,6 +7,8 @@ import { useAuth } from './context/AuthContext';
 import Navbar from './components/Navbar';
 import Home from './pages/Home';
 import Login from './pages/Login';
+import ForgotPassword from './pages/ForgotPassword';
+import { RecoveryNotice } from './components/RecoveryCode';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import Posts from './pages/Posts';
@@ -45,15 +47,17 @@ const ProtectedRoute = ({ children, allowedRoles = [] }) => {
 };
 
 const AppRoutes = () => {
-  const { user } = useAuth();
+  const { user, recoveryCode } = useAuth();
   
   return (
     <div className="min-h-screen bg-gray-50">
       <Navbar />
+      {user && recoveryCode && <RecoveryNotice />}
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={user ? <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} /> : <Login />} />
         <Route path="/admin/setup" element={<Login setup />} />
+        <Route path="/forgot-password" element={user ? <Navigate to="/dashboard" /> : <ForgotPassword />} />
         <Route path="/register" element={user ? <Navigate to="/dashboard" /> : <Register />} />
         <Route path="/ai-chat" element={<AIChat />} />
         

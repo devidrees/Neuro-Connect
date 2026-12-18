@@ -56,6 +56,9 @@ export default function socketHandler(io) {
   });
   io.on("connection", (socket) => {
     socket.join("login:" + socket.sessionId);
+    socket.join(
+      "account:" + socket.user.id + ":" + (socket.user.sessionVersion ?? 0),
+    );
     const expiry = setTimeout(
       () => socket.disconnect(true),
       socket.expiresAt - Date.now(),

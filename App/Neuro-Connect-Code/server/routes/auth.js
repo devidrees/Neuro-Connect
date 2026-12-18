@@ -12,7 +12,9 @@ import { activateAdmin } from "../adminSetup.js";
 import { adminEmail } from "../config.js";
 import { upload, saveUpload } from "../uploads.js";
 import { userView } from "../privacy.js";
+import recoveryRoutes, { issueRecoveryCode } from "./recovery.js";
 const router = express.Router();
+router.use(recoveryRoutes);
 router.use(
   ["/login", "/register", "/admin-setup"],
   rateLimit({
@@ -85,8 +87,10 @@ router.post(
           });
         await user.save();
       }
+      const recoveryCode = await issueRecoveryCode(user);
       await issueSession(res, user);
       res.status(201).json({
+        recoveryCode,
         message:
           role === "doctor"
             ? "Doctor registration successful. Please wait for admin verification."
@@ -115,14 +119,13 @@ router.post("/admin-setup", async (req, res, next) => {
         .json({ message: "Use at least 15 characters and at most 72 bytes." });
     const user = await activateAdmin(cleanEmail(email), code, password);
     if (!user)
-      return res
-        .status(403)
-        .json({
-          message:
-            "Check your email address. This setup link may have expired or already been used.",
-        });
+      return res.status(403).json({
+        message:
+          "Check your email address. This setup link may have expired or already been used.",
+      });
+    const recoveryCode = await issueRecoveryCode(user);
     await issueSession(res, user);
-    res.json({ user: userView(user) });
+    res.json({ user: userView(user), recoveryCode });
   } catch (error) {
     next(error);
   }
@@ -134,7 +137,9 @@ router.post("/login", async (req, res, next) => {
       typeof req.body.email !== "string"
     )
       return res.status(400).json({ message: "Email and password required" });
-    const user = await User.findOne({ email: cleanEmail(req.body.email) });
+    const user = await User.findOne({
+      email: cleanEmail(req.body.email),
+    }).select("+sessionVersion +recoveryCodeHash");
     if (
       !user ||
       !allowedIdentity(user) ||
@@ -149,9 +154,11 @@ router.post("/login", async (req, res, next) => {
       return res
         .status(403)
         .json({ message: "Account inactive or pending verification" });
+    const recoveryCode = await issueRecoveryCode(user);
     await issueSession(res, user);
     res.json({
       message: "Login successful",
+      recoveryCode,
       user: userView(user),
     });
   } catch (e) {
