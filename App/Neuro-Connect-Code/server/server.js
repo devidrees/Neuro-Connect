@@ -2,12 +2,18 @@ import mongoose from "mongoose";
 import { createApplication } from "./app.js";
 import { validateConfig } from "./config.js";
 import { prepareAdmin } from "./adminSetup.js";
+import User from "./models/User.js";
 try {
   validateConfig();
   await mongoose.connect(process.env.MONGODB_URI, {
     serverSelectionTimeoutMS: 15000,
   });
   await prepareAdmin();
+  // Remove obsolete stored recovery digests before serving any user data.
+  await User.collection.updateMany(
+    { recoveryCodeHash: { $exists: true } },
+    { $unset: { recoveryCodeHash: "" } },
+  );
   const { server, io } = createApplication();
   const port = Number(process.env.PORT || 8000);
   server.listen(port, process.env.HOST || "0.0.0.0", () =>

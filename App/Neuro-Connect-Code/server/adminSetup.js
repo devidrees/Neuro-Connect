@@ -31,7 +31,7 @@ export async function prepareAdmin() {
     adminSetupPending: true,
     verificationStatus: "approved",
   };
-  const unusablePassword = randomBytes(32).toString("hex");
+  const unusablePassword = randomBytes(32).toString("hex") + "1!";
   if (!existing) {
     await User.create({ ...fields, password: unusablePassword });
     return;
@@ -42,7 +42,7 @@ export async function prepareAdmin() {
     { _id: existing._id, email: previous, role: "admin" },
     {
       $set: { ...fields, password: await hashPassword(unusablePassword) },
-      $unset: { recoveryCodeHash: 1 },
+      $unset: { passkey: 1 },
       $inc: { sessionVersion: 1 },
     },
   );

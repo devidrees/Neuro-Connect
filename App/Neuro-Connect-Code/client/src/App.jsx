@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/AuthContext';
 
@@ -8,7 +8,6 @@ import Navbar from './components/Navbar';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import ForgotPassword from './pages/ForgotPassword';
-import { RecoveryNotice } from './components/RecoveryCode';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import Posts from './pages/Posts';
@@ -18,7 +17,7 @@ import Sessions from './pages/Sessions';
 import StudentProfile from './pages/StudentProfile';
 import Chat from './pages/Chat';
 import AIChat from './pages/AIChat';
-import AdminPanel from './pages/AdminPanel';
+const AdminPanel = React.lazy(() => import('./pages/AdminPanel'));
 
 // Protected Route Component
 const ProtectedRoute = ({ children, allowedRoles = [] }) => {
@@ -47,12 +46,12 @@ const ProtectedRoute = ({ children, allowedRoles = [] }) => {
 };
 
 const AppRoutes = () => {
-  const { user, recoveryCode } = useAuth();
+  const { user } = useAuth();
+  const { pathname } = useLocation();
   
   return (
     <div className="min-h-screen bg-gray-50">
-      <Navbar />
-      {user && recoveryCode && <RecoveryNotice />}
+      {!/^\/admin\/?$/.test(pathname) && <Navbar />}
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={user ? <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} /> : <Login />} />
@@ -105,7 +104,9 @@ const AppRoutes = () => {
         
         <Route path="/admin" element={
           <ProtectedRoute allowedRoles={['admin']}>
-            <AdminPanel />
+            <React.Suspense fallback={<div role="status" className="p-10 text-center">Loading administration…</div>}>
+              <AdminPanel />
+            </React.Suspense>
           </ProtectedRoute>
         } />
       </Routes>

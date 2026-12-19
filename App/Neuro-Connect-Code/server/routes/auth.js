@@ -12,7 +12,8 @@ import { activateAdmin } from "../adminSetup.js";
 import { adminEmail } from "../config.js";
 import { upload, saveUpload } from "../uploads.js";
 import { userView } from "../privacy.js";
-import recoveryRoutes, { issueRecoveryCode } from "./recovery.js";
+import recoveryRoutes from "./recovery.js";
+import { passwordError } from "../../shared/password.js";
 const router = express.Router();
 router.use(recoveryRoutes);
 router.use(
@@ -41,15 +42,13 @@ router.post(
       if (
         typeof name !== "string" ||
         !name.trim() ||
-        !/^\S+@\S+\.\S+$/.test(email) ||
-        typeof password !== "string" ||
-        password.length < 8 ||
-        Buffer.byteLength(password) > 72
+        !/^\S+@\S+\.\S+$/.test(email)
       )
         return res.status(400).json({
-          message:
-            "Name, valid email and a password of at least 8 characters and at most 72 bytes are required",
+          message: "Name and a valid email address are required.",
         });
+      const message = passwordError(password);
+      if (message) return res.status(400).json({ message });
       const experience = Number(req.body.experience);
       if (
         role === "doctor" &&
@@ -87,10 +86,8 @@ router.post(
           });
         await user.save();
       }
-      const recoveryCode = await issueRecoveryCode(user);
       await issueSession(res, user);
       res.status(201).json({
-        recoveryCode,
         message:
           role === "doctor"
             ? "Doctor registration successful. Please wait for admin verification."
@@ -109,23 +106,16 @@ router.post(
 router.post("/admin-setup", async (req, res, next) => {
   try {
     const { email, code, password } = req.body || {};
-    if (
-      typeof password !== "string" ||
-      password.trim().length < 15 ||
-      Buffer.byteLength(password) > 72
-    )
-      return res
-        .status(400)
-        .json({ message: "Use at least 15 characters and at most 72 bytes." });
+    const message = passwordError(password);
+    if (message) return res.status(400).json({ message });
     const user = await activateAdmin(cleanEmail(email), code, password);
     if (!user)
       return res.status(403).json({
         message:
           "Check your email address. This setup link may have expired or already been used.",
       });
-    const recoveryCode = await issueRecoveryCode(user);
     await issueSession(res, user);
-    res.json({ user: userView(user), recoveryCode });
+    res.json({ user: userView(user) });
   } catch (error) {
     next(error);
   }
@@ -139,7 +129,7 @@ router.post("/login", async (req, res, next) => {
       return res.status(400).json({ message: "Email and password required" });
     const user = await User.findOne({
       email: cleanEmail(req.body.email),
-    }).select("+sessionVersion +recoveryCodeHash");
+    }).select("+sessionVersion");
     if (
       !user ||
       !allowedIdentity(user) ||
@@ -154,11 +144,9 @@ router.post("/login", async (req, res, next) => {
       return res
         .status(403)
         .json({ message: "Account inactive or pending verification" });
-    const recoveryCode = await issueRecoveryCode(user);
     await issueSession(res, user);
     res.json({
       message: "Login successful",
-      recoveryCode,
       user: userView(user),
     });
   } catch (e) {

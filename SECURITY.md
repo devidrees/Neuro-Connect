@@ -20,6 +20,8 @@ Anonymous sessions redact student identity from doctor-facing API and Socket.IO 
 
 ## Sign-in and administrator setup
 
+New passwords require at least eight characters, including a number and a symbol. The maximum is 72 UTF-8 bytes. Existing passwords continue to work until changed.
+
 The server reserves the normalized ADMIN_EMAIL address. Public registration cannot create an administrator or claim that address. A partial unique index limits the database to one administrator. Login and every authenticated request check the current role and configured address.
 
 For first sign-in, generate 32 cryptographically random bytes as lowercase hex. Set ADMIN_SETUP_HASH to the SHA-256 hex digest of the normalized address, a colon and that code. Set ADMIN_SETUP_EXPIRES_AT to a short UTC deadline. To transfer an existing demo admin, set ADMIN_MIGRATE_FROM to its exact email. The server replaces its password and disables the account until activation. It refuses to promote a public account. Provide the owner a private /admin/setup link with the code in the URL fragment over a trusted channel. Anyone with the unused link and address can activate the account. This flow relies on private delivery of the link for identity verification.
@@ -30,9 +32,17 @@ The server issues signed JWTs in HttpOnly, SameSite=Strict cookies with Secure a
 
 ## Password recovery
 
-Registration, administrator activation and the next password login for an account without a code issue a random 128-bit recovery code. Save it in a password manager. The app shows it only during that session for up to five minutes. The database stores its SHA-256 digest. While signed in, open Dashboard → Password recovery and confirm the current password to replace a lost code.
+Open **Dashboard → Recovery passkey** while signed in, enter your current password and choose **Create passkey**. Use a trusted device or password manager with a screen lock. Each account supports one recovery passkey. Replacing or removing it revokes the previous credential. Also delete stale copies in the device’s passkey settings.
 
-Use Forgot password? on the login page with the account email, saved code and a new password. A successful reset consumes the code, invalidates all earlier sessions and disconnects chat. The next login issues a fresh code. Recovery requires prior enrollment. The application does not send email or issue reset codes based on an email address alone.
+Choose **Forgot password? → Use a passkey** on the same site and verify with the device. Confirm the selected account, then set a new password within five minutes. The reset signs out all sessions, including chat. Ordinary sign-in and first-time administrator activation stay separate. No email is sent. Without an enrolled, accessible passkey there is no self-service reset. Previously saved recovery codes no longer work.
+
+WebAuthn requires HTTPS or localhost. The server checks the exact frontend origin against the Render URL or configured client origins and verifies the relying party hostname. The local and hosted sites need separate enrollment. Challenges expire after two minutes and are consumed once. A verified assertion issues a short-lived, HttpOnly reset cookie. Only its digest is stored. The server stores the passkey public key and credential metadata. The private key and device unlock information remain with the authenticator or its passkey provider.
+
+## Administrator workspace
+
+The sole administrator can review doctor applications and their verification documents, search accounts, flag follow-ups, and moderate community posts and comments. Follow-ups are visible only in administration and have no effect on account access. Hiding a post or comment removes it from the community feed. It does not delete the original or change access to previously shared image URLs.
+
+Session reports and CSV exports contain daily totals. They exclude participant identities, booking text, counseling notes, messages and private attachments. The activity log records administrative actions from this release onward, with actor and target references, predefined reasons, timestamps and outcomes. An interrupted action can remain pending. Check the current record before retrying.
 
 ## Operational limits
 

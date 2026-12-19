@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Calendar, MessageCircle, FileText, Users, Clock, CheckCircle, XCircle } from 'lucide-react';
 import axios from '../api';
-import { ReplaceRecoveryCode } from '../components/RecoveryCode';
+import RecoveryPasskey from '../components/RecoveryPasskey';
 
 const Dashboard = () => {
   const { user } = useAuth();
@@ -157,7 +157,7 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <ReplaceRecoveryCode />
+        <RecoveryPasskey />
         {/* Recent Activity */}
         <div className="bg-white rounded-xl shadow-md p-6">
           <h2 className="text-xl font-semibold text-gray-900 mb-6">Recent Activity</h2>

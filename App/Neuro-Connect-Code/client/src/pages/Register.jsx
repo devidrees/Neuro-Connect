@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Brain, User, Mail, Lock, GraduationCap, FileText, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { MIN_PASSWORD_LENGTH, passwordError, passwordHint } from '../../../shared/password.js';
 
 const Register = () => {
   const [formData, setFormData] = useState({
@@ -53,8 +54,9 @@ const Register = () => {
       return;
     }
 
-    if (formData.password.length < 8) {
-      setError('Password must be at least 8 characters long');
+    const message = passwordError(formData.password);
+    if (message) {
+      setError(message);
       setLoading(false);
       return;
     }
@@ -203,6 +205,9 @@ const Register = () => {
                     id="password"
                     name="password"
                     type="password"
+                    minLength={MIN_PASSWORD_LENGTH}
+                    autoComplete="new-password"
+                    aria-describedby="password-hint"
                     required
                     className="w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                     placeholder="Create a password"
@@ -210,6 +215,7 @@ const Register = () => {
                     onChange={handleChange}
                   />
                 </div>
+                <p id="password-hint" className="mt-2 text-sm text-gray-600">{passwordHint}</p>
               </div>
 
               <div>

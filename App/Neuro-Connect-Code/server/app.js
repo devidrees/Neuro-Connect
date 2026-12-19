@@ -93,6 +93,7 @@ export function createApplication() {
     maxHttpBufferSize: 65536,
   });
   app.locals.broadcastMessage = (id) => broadcast(io, id);
+  app.locals.connectionCount = () => io.engine.clientsCount;
   app.locals.disconnectSession = (id) =>
     io.in("login:" + id).disconnectSockets(true);
   app.locals.disconnectAccount = (id, version) =>

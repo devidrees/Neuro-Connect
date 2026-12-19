@@ -19,7 +19,7 @@ process.env.ADMIN_SETUP_EXPIRES_AT = new Date(
 delete process.env.GEMINI_API_KEY;
 delete process.env.GEMINI_MODEL;
 let mongo, browser, server, io;
-const password = "Browser-synthetic-only!";
+const password = "sample1!";
 const errors = [];
 let checks = 0;
 function pass(name) {
@@ -34,7 +34,7 @@ try {
   await prepareAdmin();
   ({ server, io } = createApplication());
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const base = "http://127.0.0.1:" + server.address().port;
+  const base = "http://localhost:" + server.address().port;
   process.env.CLIENT_URL = base;
   browser = await chromium.launch({
     headless: true,
@@ -101,6 +101,10 @@ try {
   await admin.goto(base + "/admin/setup#" + setupCode);
   await expect(admin).toHaveURL(base + "/admin/setup");
   await admin.locator("#email").fill(process.env.ADMIN_EMAIL);
+  await admin.locator("#password").fill("example!");
+  await admin.locator("#confirmPassword").fill("example!");
+  await admin.locator("button[type=submit]").click();
+  await expect(admin.getByRole("alert")).toContainText("at least one number");
   await admin.locator("#password").fill(password);
   await admin.locator("#confirmPassword").fill(password);
   await admin.locator("button[type=submit]").click();
@@ -119,27 +123,106 @@ try {
   pass("single-use admin setup, protected cookie and logout");
   await login(admin, "admin@example.test");
   await admin.goto(base + "/admin");
-  await admin.getByRole("button", { name: /Pending Approvals/ }).click();
+  const section = (name) =>
+    admin.getByRole("button", { name, exact: true }).click();
+  const review = () =>
+    admin.getByRole("button", { name: "Review", exact: true }).first().click();
+  await expect(admin.getByText("Doctor review queue")).toBeVisible();
+  fs.mkdirSync("test-results", { recursive: true });
+  await admin.screenshot({
+    path: "test-results/admin-overview.png",
+    fullPage: true,
+  });
+  await section("Doctor reviews");
+  await review();
   const downloadPromise = admin.waitForEvent("download");
   await admin.getByRole("link", { name: "synthetic-license.pdf" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe("synthetic-license.pdf");
   pass("administrator downloads protected verification document");
   await admin.getByRole("button", { name: "Approve", exact: true }).click();
+  await section("Confirm");
+  await expect(admin.getByText("No matching applications")).toBeVisible();
+  await admin.getByLabel("Status", { exact: true }).selectOption("approved");
   await expect(
-    admin.getByRole("button", { name: "Pending Approvals (0)", exact: true }),
+    admin.getByText("Synthetic Doctor", { exact: true }),
   ).toBeVisible();
-  await admin
-    .getByRole("button", { name: "System Health", exact: true })
-    .click();
+  await section("System health");
   await expect(
     admin.getByText("Not configured", { exact: true }),
   ).toBeVisible();
   pass("administrator approval and honest system health UI");
+  await section("Accounts");
+  await admin.getByRole("searchbox").fill("doctor@example.test");
+  await expect(admin.getByText("1 result", { exact: true })).toBeVisible();
+  await section("Details");
+  await section("Flag for follow-up");
+  await section("Confirm");
+  await expect(admin.getByRole("dialog")).toHaveCount(0);
+  await section("Follow-ups");
+  await expect(
+    admin.getByText("Check registration", { exact: true }),
+  ).toBeVisible();
+  await section("Details");
+  await section("Resolve follow-up");
+  await section("Confirm");
+  await expect(admin.getByText("No matching follow-ups")).toBeVisible();
+  await section("Activity log");
+  await expect(
+    admin.getByText("Approved doctor", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    admin.getByText("Resolved follow-up", { exact: true }),
+  ).toBeVisible();
+  pass("admin directory search, review flags and activity history");
   await doctor.context().clearCookies();
   await doctor.evaluate(() => localStorage.clear());
   await login(doctor, "doctor@example.test");
   pass("approved doctor login");
+  const content = await doctor.request.post(base + "/api/posts", {
+    headers: { Origin: base },
+    data: {
+      title: "Synthetic browser post",
+      content: "Public demonstration article",
+      category: "tips",
+    },
+  });
+  expect(content.status()).toBe(201);
+  const post = (await content.json()).post;
+  const comment = await doctor.request.post(
+    base + "/api/posts/" + post._id + "/comment",
+    {
+      headers: { Origin: base },
+      data: { content: "Synthetic public comment" },
+    },
+  );
+  expect(comment.status()).toBe(200);
+  await section("Community posts");
+  await review();
+  await section("Hide comment");
+  await section("Confirm");
+  await expect(admin.getByText(/1 hidden/)).toBeVisible();
+  await review();
+  await section("Restore comment");
+  await section("Confirm");
+  await expect(admin.getByRole("dialog")).toHaveCount(0);
+  await review();
+  await section("Hide post");
+  await section("Confirm");
+  await expect(
+    admin.getByText("Hidden", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  expect(
+    (await (await doctor.request.get(base + "/api/posts")).json()).length,
+  ).toBe(0);
+  await review();
+  await section("Restore post");
+  await section("Confirm");
+  await expect(admin.getByRole("dialog")).toHaveCount(0);
+  expect(
+    (await (await doctor.request.get(base + "/api/posts")).json()).length,
+  ).toBe(1);
+  pass("reversible post and comment moderation updates the community feed");
   await register(student, "Synthetic Student", "student@example.test");
   await student.reload();
   await expect(
@@ -231,6 +314,45 @@ try {
   await student.goto(base + "/admin");
   await expect(student).toHaveURL(base + "/dashboard");
   pass("student cannot enter the administrator UI");
+  await section("Session reports");
+  await admin
+    .getByRole("combobox", { name: "Reporting period" })
+    .selectOption("7");
+  const file = admin.waitForEvent("download");
+  await section("Export CSV");
+  const csv = fs.readFileSync(await (await file).path(), "utf8");
+  expect(csv.trim().split("\n")).toHaveLength(8);
+  expect(csv).not.toMatch(/Synthetic|@example|chatRoom/);
+  await expect(admin.getByText("Synthetic browser session")).toHaveCount(0);
+  pass(
+    "session report exports seven daily totals without participant or counseling data",
+  );
+  await admin.setViewportSize({ width: 390, height: 844 });
+  await section("Open navigation");
+  await section("Overview");
+  await expect(admin.getByText("Doctor review queue")).toBeVisible();
+  expect(
+    await admin.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await admin.screenshot({
+    path: "test-results/admin-mobile.png",
+    fullPage: true,
+  });
+  await section("Open navigation");
+  await section("Accounts");
+  await expect(
+    admin.getByText("Synthetic Student", { exact: true }),
+  ).toBeVisible();
+  expect(
+    await admin.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await admin.screenshot({
+    path: "test-results/admin-directory.png",
+    fullPage: true,
+  });
+  pass(
+    "mobile admin navigation, overview and account directory fit a phone screen",
+  );
   await student.goto(base + "/ai-chat");
   await student
     .getByPlaceholder(
@@ -253,33 +375,93 @@ try {
   pass("mobile home layout remains within the viewport");
   const recovery = await createPage();
   const address = "recovery@example.test";
+  const cdp = await recovery.context().newCDPSession(recovery);
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send(
+    "WebAuthn.addVirtualAuthenticator",
+    {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    },
+  );
   await register(recovery, "Synthetic Recovery", address);
-  const showCode = async () => {
-    await recovery.getByRole("button", { name: "Show recovery code" }).click();
-    const code = await recovery
-      .locator("section[aria-label='Password recovery'] code")
-      .innerText();
-    await recovery.getByRole("button", { name: "I’ve saved it" }).click();
-    return code;
-  };
-  const initial = await showCode();
-  await recovery
-    .locator("summary")
-    .filter({ hasText: "Password recovery" })
-    .click();
-  await recovery.getByLabel("Current password").fill(password);
-  await recovery.getByRole("button", { name: "Generate new code" }).click();
-  const code = await showCode();
-  expect(code).not.toBe(initial);
+  const settings = recovery
+    .locator("details")
+    .filter({ hasText: "Recovery passkey" });
+  await settings.locator("summary").click();
+  const currentPassword = settings.getByLabel("Current password");
+  await currentPassword.fill("Incorrect synthetic password");
+  await settings.getByRole("button", { name: "Create passkey" }).click();
+  await expect(settings.getByRole("alert")).toContainText("current password");
+  await currentPassword.fill(password);
+  await settings.getByRole("button", { name: "Create passkey" }).click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Recovery passkey enabled",
+  );
+  const keys = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+  expect(keys.credentials.length).toBe(1);
+  expect(keys.credentials[0].isResidentCredential).toBe(true);
+  await currentPassword.fill(password);
+  await settings.getByRole("button", { name: "Replace passkey" }).click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Recovery passkey enabled",
+  );
+  const replacementKeys = await cdp.send("WebAuthn.getCredentials", {
+    authenticatorId,
+  });
+  expect(replacementKeys.credentials).toHaveLength(1);
+  expect(replacementKeys.credentials[0].credentialId).not.toBe(
+    keys.credentials[0].credentialId,
+  );
+  pass(
+    "password-confirmed enrollment creates a discoverable passkey on a virtual authenticator",
+  );
+
   await recovery.getByRole("button", { name: "Logout", exact: true }).click();
   await expect(recovery).toHaveURL(base + "/");
   await recovery.setViewportSize({ width: 390, height: 844 });
   await recovery.goto(base + "/login");
-  await recovery.locator("#email").fill(address);
   await recovery.getByRole("link", { name: "Forgot password?" }).click();
-  await expect(recovery.getByLabel("Email address")).toHaveValue(address);
-  await recovery.getByLabel("Recovery code").fill(code);
-  const nextPassword = "Synthetic replacement password";
+  const verify = recovery.getByRole("button", { name: "Use a passkey" });
+  await expect(verify).toBeVisible();
+  await expect(recovery.locator("input[type=email]")).toHaveCount(0);
+  let assertion;
+  recovery.on("request", (request) => {
+    if (request.url() === base + "/api/auth/passkey/recover")
+      assertion = request.postDataJSON();
+  });
+  await verify.click();
+  await expect(recovery.getByText(/Passkey verified for/)).toBeVisible();
+  expect((await recovery.request.get(base + "/api/auth/me")).status()).toBe(
+    401,
+  );
+  const replay = await recovery.request.post(
+    base + "/api/auth/passkey/recover",
+    {
+      data: assertion,
+      headers: { Origin: base },
+    },
+  );
+  expect(replay.status()).toBe(400);
+  pass(
+    "device verification grants only password recovery and rejects replay of the same assertion",
+  );
+  expect(
+    await recovery.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  const nextPassword = "change2#";
+  await recovery.getByLabel("New password", { exact: true }).fill("example1");
+  await recovery.getByLabel("Confirm new password").fill("example1");
+  await recovery.getByRole("button", { name: "Reset password" }).click();
+  await expect(recovery.getByRole("alert")).toContainText(
+    "at least one symbol",
+  );
   await recovery.getByLabel("New password", { exact: true }).fill(nextPassword);
   await recovery
     .getByLabel("Confirm new password")
@@ -299,9 +481,24 @@ try {
   await recovery.locator("#password").fill(nextPassword);
   await recovery.getByRole("button", { name: "Sign In", exact: true }).click();
   await expect(recovery).toHaveURL(base + "/dashboard");
-  expect(await showCode()).not.toBe(code);
   pass(
-    "mobile forgot-password flow, code replacement, confirmation, re-login and new code",
+    "mobile passkey recovery, password confirmation and sign-in with the new password",
+  );
+  await settings.locator("summary").click();
+  await currentPassword.fill(nextPassword);
+  recovery.once("dialog", (dialog) => dialog.accept());
+  await settings.getByRole("button", { name: "Remove passkey" }).click();
+  await expect(settings.getByRole("status")).toContainText("Passkey removed");
+  await recovery.setViewportSize({ width: 1440, height: 1000 });
+  await recovery.getByRole("button", { name: "Logout", exact: true }).click();
+  await expect(recovery).toHaveURL(base + "/");
+  await recovery.goto(base + "/forgot-password");
+  await verify.click();
+  await expect(recovery.getByRole("alert")).toContainText(
+    "verification failed",
+  );
+  pass(
+    "removing a passkey revokes the copy still present on the virtual device",
   );
   fs.mkdirSync("test-results", { recursive: true });
   await student.screenshot({
@@ -312,6 +509,14 @@ try {
   pass("no browser JavaScript errors across the tested flows");
   console.log(checks + " browser checks passed. Synthetic database only.");
 } catch (e) {
+  for (const page of browser?.contexts().flatMap((c) => c.pages()) || []) {
+    if (new URL(page.url()).pathname === "/admin") {
+      await page
+        .screenshot({ path: "test-results/admin-error.png", fullPage: true })
+        .catch(() => {});
+      console.log("Admin test path", new URL(page.url()).search);
+    }
+  }
   console.error(e);
   process.exitCode = 1;
 } finally {
