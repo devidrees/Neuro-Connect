@@ -3,8 +3,11 @@ import mongoose from "mongoose";
 import Session from "../models/Session.js";
 import Message from "../models/Message.js";
 import Upload from "../models/Upload.js";
+import FollowUp from "../models/FollowUp.js";
 import User from "../models/User.js";
 import { authenticate, authorize } from "../middleware/auth.js";
+import management, { decision } from "./management.js";
+import { verificationReasons } from "../../shared/admin.js";
 
 const router = express.Router();
 
@@ -77,7 +80,11 @@ router.patch(
   authorize("admin"),
   async (req, res) => {
     try {
-      const { status } = req.body;
+      const { status, reason, previous } = req.body || {};
+      if (reason !== undefined && !verificationReasons.includes(reason))
+        return res
+          .status(400)
+          .json({ message: "Select a valid review reason." });
       if (!["approved", "rejected"].includes(status))
         return res.status(400).json({ message: "Invalid verification status" }); // 'approved' or 'rejected'
 
@@ -87,13 +94,42 @@ router.patch(
         return res.status(404).json({ message: "Doctor not found" });
       }
 
-      doctor.verificationStatus = status;
-      doctor.verificationDate = new Date();
-      doctor.verifiedBy = req.user._id;
-
-      doctor.isActive = status === "approved";
-
-      await doctor.save();
+      if (
+        doctor.verificationStatus === status ||
+        (previous !== undefined && previous !== doctor.verificationStatus)
+      )
+        return res
+          .status(409)
+          .json({
+            message: "This application has changed. Refresh and try again.",
+          });
+      const update = {
+        verificationStatus: status,
+        verificationDate: new Date(),
+        verifiedBy: req.user._id,
+        isActive: status === "approved",
+      };
+      await decision(
+        req.user.id,
+        {
+          group: "doctors",
+          account: doctor._id,
+          action: status === "approved" ? "Approved doctor" : "Rejected doctor",
+          reason,
+        },
+        async () => {
+          const saved = await User.updateOne(
+            {
+              _id: doctor._id,
+              role: "doctor",
+              verificationStatus: doctor.verificationStatus,
+            },
+            { $set: update },
+          );
+          if (!saved.modifiedCount)
+            throw Object.assign(new Error("Review changed"), { status: 409 });
+        },
+      );
 
       res.json({
         message: `Doctor ${status} successfully`,
@@ -101,11 +137,17 @@ router.patch(
           id: doctor._id,
           name: doctor.name,
           email: doctor.email,
-          verificationStatus: doctor.verificationStatus,
-          isActive: doctor.isActive,
+          verificationStatus: status,
+          isActive: update.isActive,
         },
       });
     } catch (error) {
+      if (error.status === 409)
+        return res
+          .status(409)
+          .json({
+            message: "This application has changed. Refresh and try again.",
+          });
       res
         .status(
           error.name === "CastError" || error.name === "ValidationError"
@@ -120,40 +162,51 @@ router.patch(
 // Get platform statistics
 router.get("/stats", authenticate, authorize("admin"), async (req, res) => {
   try {
-    const totalUsers = await User.countDocuments();
-    const totalStudents = await User.countDocuments({ role: "student" });
-    const totalDoctors = await User.countDocuments({ role: "doctor" });
-    const activeDoctors = await User.countDocuments({
-      role: "doctor",
-      isActive: true,
-    });
-    const pendingDoctors = await User.countDocuments({
-      role: "doctor",
-      verificationStatus: "pending",
-    });
-
     const now = new Date(),
       today = new Date(
         Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
       );
     const week = new Date(now.getTime() - 7 * 86400000);
-    const registrationsThisWeek = await User.countDocuments({
-      createdAt: { $gte: week },
-    });
-    const activeSessionsToday = await Session.countDocuments({
-      status: "approved",
-      preferredDateTime: {
-        $gte: today,
-        $lt: new Date(today.getTime() + 86400000),
-      },
-    });
-    const messagesToday = await Message.countDocuments({
-      createdAt: { $gte: today },
-    });
-    const uploadsToday = await Upload.countDocuments({
-      createdAt: { $gte: today },
-    });
+    const [
+      totalUsers,
+      totalStudents,
+      totalDoctors,
+      activeDoctors,
+      pendingDoctors,
+      registrationsThisWeek,
+      activeSessionsToday,
+      messagesToday,
+      uploadsToday,
+      followUps,
+      oldest,
+    ] = await Promise.all([
+      User.countDocuments(),
+      User.countDocuments({ role: "student" }),
+      User.countDocuments({ role: "doctor" }),
+      User.countDocuments({ role: "doctor", isActive: true }),
+      User.countDocuments({ role: "doctor", verificationStatus: "pending" }),
+      User.countDocuments({ createdAt: { $gte: week } }),
+      Session.countDocuments({
+        status: "approved",
+        preferredDateTime: {
+          $gte: today,
+          $lt: new Date(today.getTime() + 86400000),
+        },
+      }),
+      Message.countDocuments({ createdAt: { $gte: today } }),
+      Upload.countDocuments({ createdAt: { $gte: today } }),
+      FollowUp.countDocuments(),
+      req.query.view === "overview"
+        ? User.find({ role: "doctor", verificationStatus: "pending" })
+            .select("name specialization createdAt")
+            .sort({ createdAt: 1 })
+            .limit(4)
+            .lean()
+        : undefined,
+    ]);
     res.json({
+      followUps,
+      oldest,
       registrationsThisWeek,
       activeSessionsToday,
       messagesToday,
@@ -175,14 +228,38 @@ router.get("/stats", authenticate, authorize("admin"), async (req, res) => {
   }
 });
 
-router.get("/health", authenticate, authorize("admin"), (req, res) =>
-  res.json({
-    database: mongoose.connection.readyState === 1 ? "healthy" : "unavailable",
-    api: "healthy",
-    socket: "not measured",
-    storage: "Not measured",
-    uptime: Math.floor(process.uptime()) + " seconds",
-    lastBackup: null,
-  }),
+router.get(
+  "/health",
+  authenticate,
+  authorize("admin"),
+  async (req, res, next) => {
+    try {
+      const storage = await Upload.aggregate([
+        {
+          $group: {
+            _id: "$purpose",
+            count: { $sum: 1 },
+            bytes: { $sum: "$size" },
+          },
+        },
+      ]);
+      res.json({
+        database:
+          mongoose.connection.readyState === 1 ? "healthy" : "unavailable",
+        api: "healthy",
+        connections: req.app.locals.connectionCount(),
+        storage,
+        aiConfigured: Boolean(
+          process.env.GEMINI_API_KEY && process.env.GEMINI_MODEL,
+        ),
+        uptimeSeconds: Math.floor(process.uptime()),
+        uptime: Math.floor(process.uptime()) + " seconds",
+        lastBackup: null,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
 );
+router.use(management);
 export default router;

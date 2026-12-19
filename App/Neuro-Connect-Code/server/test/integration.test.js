@@ -729,6 +729,176 @@ test("doctor posts, protected images, likes and comments", async () => {
     1,
   );
 });
+const adminGet = (path, token = admin.token) =>
+  api("/api/admin/" + path, { token });
+const adminPatch = (path, body, token = admin.token) =>
+  api("/api/admin/" + path, { token, method: "PATCH", body });
+
+test("administration lists are restricted, minimize account details and support a private follow-up queue", async () => {
+  for (const route of [
+    "directory",
+    "reports",
+    "events",
+    "content",
+    "health",
+    "directory/" + student.id,
+  ]) {
+    assert.equal((await adminGet(route, student.token)).status, 403);
+    assert.equal((await adminGet(route, doctor.token)).status, 403);
+    assert.equal((await api("/api/admin/" + route)).status, 401);
+  }
+  const people = await adminGet(
+    "directory?role=doctor&status=approved&q=doc&order=name&page=900",
+  );
+  assert.equal(people.status, 200);
+  assert.equal(people.data.page, 1);
+  assert.equal(people.data.total, 1);
+  const person = people.data.items[0];
+  for (const field of [
+    "password",
+    "passkey",
+    "sessionVersion",
+    "documents",
+    "licenseNumber",
+  ])
+    assert.equal(person[field], undefined);
+  assert.equal((await adminGet("directory?q=%5B.*")).data.total, 0);
+  const detail = await adminGet("directory/" + doctor.id);
+  assert.equal(detail.data.documents.length, 1);
+  assert.equal(detail.data.password, undefined);
+  const mark = "directory/" + student.id + "/follow-up";
+  const flag = { enabled: true, reason: "Check registration" };
+  assert.equal((await adminPatch(mark, flag, student.token)).status, 403);
+  assert.equal(
+    (await adminPatch(mark, { enabled: true, reason: "unapproved free text" }))
+      .status,
+    400,
+  );
+  assert.equal((await adminPatch(mark, flag)).status, 204);
+  assert.equal(
+    (await adminGet("directory?follow=yes")).data.items[0].followUp,
+    flag.reason,
+  );
+  assert.equal((await adminGet("stats")).data.followUps, 1);
+  const me = await api("/api/auth/me", { token: student.token });
+  assert.equal(me.status, 200);
+  assert.equal(me.data.followUp, undefined);
+  assert.equal((await adminPatch(mark, { enabled: false })).status, 204);
+  assert.equal((await adminGet("directory?follow=yes")).data.total, 0);
+  const events = await adminGet("events?group=accounts&outcome=completed");
+  assert.equal(events.data.total, 2);
+  assert.equal(events.data.items[0].action, "Resolved follow-up");
+  assert.equal(
+    (
+      await adminPatch("doctors/" + doctor.id + "/verify", {
+        status: "rejected",
+        previous: "pending",
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    (await adminGet("directory/" + doctor.id)).data.verificationStatus,
+    "approved",
+  );
+});
+test("moderation filters comments, posts and interaction responses and is reversible", async () => {
+  const list = await adminGet(
+    "content?status=published&category=general&q=synthetic",
+  );
+  assert.equal(list.status, 200);
+  assert.equal(list.data.total, 1);
+  const item = list.data.items[0];
+  assert.equal(item.commentCount, 1);
+  assert.equal(item.content, undefined);
+  const path = "content/" + item._id;
+  const post = (await adminGet(path)).data;
+  const url = path + "/visibility";
+  const commentId = post.comments[0]._id;
+  const hide = { visible: false, reason: "Spam" };
+  const restore = { visible: true };
+  const studentFeed = async () =>
+    (await api("/api/posts", { token: student.token })).data;
+  assert.equal((await adminPatch(url, hide, doctor.token)).status, 403);
+  assert.equal((await adminPatch(url, { visible: false })).status, 400);
+  assert.equal((await adminPatch(url, { ...hide, commentId })).status, 204);
+  assert.equal((await studentFeed())[0].comments.length, 0);
+  assert.equal(
+    (await adminGet("content?status=comments")).data.items[0].hiddenComments,
+    1,
+  );
+  const like = await api("/api/posts/" + item._id + "/like", {
+    token: student.token,
+    body: {},
+  });
+  assert.equal(like.data.comments.length, 0);
+  assert.equal((await adminPatch(url, { ...restore, commentId })).status, 204);
+  assert.equal((await studentFeed())[0].comments.length, 1);
+  assert.equal((await adminPatch(url, hide)).status, 204);
+  assert.equal((await studentFeed()).length, 0);
+  assert.equal(
+    (await api("/api/posts/doctor/" + doctor.id, { token: student.token })).data
+      .length,
+    0,
+  );
+  assert.equal(
+    (
+      await api("/api/posts/" + item._id + "/comment", {
+        token: student.token,
+        body: { content: "Synthetic" },
+      })
+    ).status,
+    404,
+  );
+  assert.equal((await adminPatch(url, hide)).status, 409);
+  assert.equal(
+    (await adminGet("events?outcome=failed")).data.items[0].outcome,
+    "failed",
+  );
+  assert.equal((await adminPatch(url, restore)).status, 204);
+  assert.equal((await studentFeed()).length, 1);
+  assert.equal(
+    (await adminGet("events?group=content&outcome=completed")).data.total,
+    4,
+  );
+});
+test("reports expose only aggregate counseling data and measured system status", async () => {
+  const result = await adminGet("reports?days=30");
+  assert.equal(result.status, 200);
+  assert.equal(result.data.timeline.length, 30);
+  assert.ok(
+    result.data.timeline.reduce((total, r) => total + r.requests, 0) >= 2,
+  );
+  assert.deepEqual(Object.keys(result.data.timeline[0]).sort(), [
+    "date",
+    "messages",
+    "registrations",
+    "requests",
+    "uploads",
+  ]);
+  assert.equal((await adminGet("reports?days=999999")).data.timeline.length, 7);
+  const report = JSON.stringify(result.data);
+  assert.ok(!report.includes(student.email));
+  assert.ok(!report.includes(anonymous._id));
+  assert.ok(!report.includes(session.title));
+  assert.equal(
+    (await api("/api/sessions/my-sessions", { token: admin.token })).data
+      .length,
+    0,
+  );
+  assert.equal(
+    (await api("/api/chat/" + session._id, { token: admin.token })).status,
+    403,
+  );
+  const health = (await adminGet("health")).data;
+  assert.equal(health.database, "healthy");
+  assert.ok(health.connections >= 2);
+  assert.ok(
+    health.storage.some((row) => row._id === "documents" && row.bytes > 0),
+  );
+  assert.equal(health.aiConfigured, false);
+  assert.ok(!JSON.stringify(health).includes("example.test"));
+});
 test("completed sessions reject sends and revoked doctors lose REST and active socket access", async () => {
   assert.equal(
     (

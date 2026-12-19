@@ -38,6 +38,12 @@ Choose **Forgot password? → Use a passkey** on the same site and verify with t
 
 WebAuthn requires HTTPS or localhost. The server checks the exact frontend origin against the Render URL or configured client origins and verifies the relying party hostname. The local and hosted sites need separate enrollment. Challenges expire after two minutes and are consumed once. A verified assertion issues a short-lived, HttpOnly reset cookie. Only its digest is stored. The server stores the passkey public key and credential metadata. The private key and device unlock information remain with the authenticator or its passkey provider.
 
+## Administrator workspace
+
+The sole administrator can review doctor applications and their verification documents, search accounts, flag follow-ups, and moderate community posts and comments. Follow-ups are visible only in administration and have no effect on account access. Hiding a post or comment removes it from the community feed. It does not delete the original or change access to previously shared image URLs.
+
+Session reports and CSV exports contain daily totals. They exclude participant identities, booking text, counseling notes, messages and private attachments. The activity log records administrative actions from this release onward, with actor and target references, predefined reasons, timestamps and outcomes. An interrupted action can remain pending. Check the current record before retrying.
+
 ## Operational limits
 
 The server fails to start without MONGODB_URI and a sufficiently long JWT_SECRET. Production origin checks apply to HTTP and Socket.IO. Rate limits, input limits, upload type checks, common binary signature checks and response security headers are enabled. Approved-doctor status and account activity are checked during sensitive operations, including events on an already connected socket.

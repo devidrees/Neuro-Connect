@@ -123,27 +123,106 @@ try {
   pass("single-use admin setup, protected cookie and logout");
   await login(admin, "admin@example.test");
   await admin.goto(base + "/admin");
-  await admin.getByRole("button", { name: /Pending Approvals/ }).click();
+  const section = (name) =>
+    admin.getByRole("button", { name, exact: true }).click();
+  const review = () =>
+    admin.getByRole("button", { name: "Review", exact: true }).first().click();
+  await expect(admin.getByText("Doctor review queue")).toBeVisible();
+  fs.mkdirSync("test-results", { recursive: true });
+  await admin.screenshot({
+    path: "test-results/admin-overview.png",
+    fullPage: true,
+  });
+  await section("Doctor reviews");
+  await review();
   const downloadPromise = admin.waitForEvent("download");
   await admin.getByRole("link", { name: "synthetic-license.pdf" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe("synthetic-license.pdf");
   pass("administrator downloads protected verification document");
   await admin.getByRole("button", { name: "Approve", exact: true }).click();
+  await section("Confirm");
+  await expect(admin.getByText("No matching applications")).toBeVisible();
+  await admin.getByLabel("Status", { exact: true }).selectOption("approved");
   await expect(
-    admin.getByRole("button", { name: "Pending Approvals (0)", exact: true }),
+    admin.getByText("Synthetic Doctor", { exact: true }),
   ).toBeVisible();
-  await admin
-    .getByRole("button", { name: "System Health", exact: true })
-    .click();
+  await section("System health");
   await expect(
     admin.getByText("Not configured", { exact: true }),
   ).toBeVisible();
   pass("administrator approval and honest system health UI");
+  await section("Accounts");
+  await admin.getByRole("searchbox").fill("doctor@example.test");
+  await expect(admin.getByText("1 result", { exact: true })).toBeVisible();
+  await section("Details");
+  await section("Flag for follow-up");
+  await section("Confirm");
+  await expect(admin.getByRole("dialog")).toHaveCount(0);
+  await section("Follow-ups");
+  await expect(
+    admin.getByText("Check registration", { exact: true }),
+  ).toBeVisible();
+  await section("Details");
+  await section("Resolve follow-up");
+  await section("Confirm");
+  await expect(admin.getByText("No matching follow-ups")).toBeVisible();
+  await section("Activity log");
+  await expect(
+    admin.getByText("Approved doctor", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    admin.getByText("Resolved follow-up", { exact: true }),
+  ).toBeVisible();
+  pass("admin directory search, review flags and activity history");
   await doctor.context().clearCookies();
   await doctor.evaluate(() => localStorage.clear());
   await login(doctor, "doctor@example.test");
   pass("approved doctor login");
+  const content = await doctor.request.post(base + "/api/posts", {
+    headers: { Origin: base },
+    data: {
+      title: "Synthetic browser post",
+      content: "Public demonstration article",
+      category: "tips",
+    },
+  });
+  expect(content.status()).toBe(201);
+  const post = (await content.json()).post;
+  const comment = await doctor.request.post(
+    base + "/api/posts/" + post._id + "/comment",
+    {
+      headers: { Origin: base },
+      data: { content: "Synthetic public comment" },
+    },
+  );
+  expect(comment.status()).toBe(200);
+  await section("Community posts");
+  await review();
+  await section("Hide comment");
+  await section("Confirm");
+  await expect(admin.getByText(/1 hidden/)).toBeVisible();
+  await review();
+  await section("Restore comment");
+  await section("Confirm");
+  await expect(admin.getByRole("dialog")).toHaveCount(0);
+  await review();
+  await section("Hide post");
+  await section("Confirm");
+  await expect(
+    admin.getByText("Hidden", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  expect(
+    (await (await doctor.request.get(base + "/api/posts")).json()).length,
+  ).toBe(0);
+  await review();
+  await section("Restore post");
+  await section("Confirm");
+  await expect(admin.getByRole("dialog")).toHaveCount(0);
+  expect(
+    (await (await doctor.request.get(base + "/api/posts")).json()).length,
+  ).toBe(1);
+  pass("reversible post and comment moderation updates the community feed");
   await register(student, "Synthetic Student", "student@example.test");
   await student.reload();
   await expect(
@@ -235,6 +314,45 @@ try {
   await student.goto(base + "/admin");
   await expect(student).toHaveURL(base + "/dashboard");
   pass("student cannot enter the administrator UI");
+  await section("Session reports");
+  await admin
+    .getByRole("combobox", { name: "Reporting period" })
+    .selectOption("7");
+  const file = admin.waitForEvent("download");
+  await section("Export CSV");
+  const csv = fs.readFileSync(await (await file).path(), "utf8");
+  expect(csv.trim().split("\n")).toHaveLength(8);
+  expect(csv).not.toMatch(/Synthetic|@example|chatRoom/);
+  await expect(admin.getByText("Synthetic browser session")).toHaveCount(0);
+  pass(
+    "session report exports seven daily totals without participant or counseling data",
+  );
+  await admin.setViewportSize({ width: 390, height: 844 });
+  await section("Open navigation");
+  await section("Overview");
+  await expect(admin.getByText("Doctor review queue")).toBeVisible();
+  expect(
+    await admin.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await admin.screenshot({
+    path: "test-results/admin-mobile.png",
+    fullPage: true,
+  });
+  await section("Open navigation");
+  await section("Accounts");
+  await expect(
+    admin.getByText("Synthetic Student", { exact: true }),
+  ).toBeVisible();
+  expect(
+    await admin.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await admin.screenshot({
+    path: "test-results/admin-directory.png",
+    fullPage: true,
+  });
+  pass(
+    "mobile admin navigation, overview and account directory fit a phone screen",
+  );
   await student.goto(base + "/ai-chat");
   await student
     .getByPlaceholder(
@@ -391,6 +509,14 @@ try {
   pass("no browser JavaScript errors across the tested flows");
   console.log(checks + " browser checks passed. Synthetic database only.");
 } catch (e) {
+  for (const page of browser?.contexts().flatMap((c) => c.pages()) || []) {
+    if (new URL(page.url()).pathname === "/admin") {
+      await page
+        .screenshot({ path: "test-results/admin-error.png", fullPage: true })
+        .catch(() => {});
+      console.log("Admin test path", new URL(page.url()).search);
+    }
+  }
   console.error(e);
   process.exitCode = 1;
 } finally {

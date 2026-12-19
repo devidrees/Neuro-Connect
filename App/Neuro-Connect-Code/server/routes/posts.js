@@ -16,6 +16,14 @@ const __dirname = dirname(__filename);
 const router = express.Router();
 router.use(authenticate, requireActiveDoctor);
 
+// Keep the original records for reversible moderation. Only the feed view
+// omits comments hidden by a moderator.
+function visiblePost(post) {
+  const data = post.toObject();
+  data.comments = data.comments.filter((comment) => !comment.hidden);
+  return data;
+}
+
 // Create post (doctors only)
 router.post(
   "/",
@@ -52,7 +60,10 @@ router.post(
       const post = new Post(postData);
       await post.save();
 
-      const populatedPost = await Post.findById(post._id)
+      const populatedPost = await Post.findOne({
+        _id: post._id,
+        isActive: true,
+      })
         .populate("author", "name specialization profileImage")
         .populate("comments.user", "name profileImage");
 
@@ -83,7 +94,7 @@ router.get("/", authenticate, async (req, res) => {
       .populate("comments.user", "name profileImage")
       .sort({ createdAt: -1 });
 
-    res.json(posts);
+    res.json(posts.map(visiblePost));
   } catch (error) {
     res
       .status(
@@ -109,7 +120,7 @@ router.get("/doctor/:doctorId", authenticate, async (req, res) => {
       .populate("comments.user", "name profileImage")
       .sort({ createdAt: -1 });
 
-    res.json(posts);
+    res.json(posts.map(visiblePost));
   } catch (error) {
     res
       .status(
@@ -127,7 +138,7 @@ router.get("/doctor/:doctorId", authenticate, async (req, res) => {
 // Like/Unlike post
 router.post("/:postId/like", authenticate, async (req, res) => {
   try {
-    const post = await Post.findById(req.params.postId);
+    const post = await Post.findOne({ _id: req.params.postId, isActive: true });
     if (!post) {
       return res.status(404).json({ message: "Post not found" });
     }
@@ -146,11 +157,13 @@ router.post("/:postId/like", authenticate, async (req, res) => {
 
     await post.save();
 
-    const populatedPost = await Post.findById(post._id)
+    const populatedPost = await Post.findOne({ _id: post._id, isActive: true })
       .populate("author", "name specialization profileImage")
       .populate("comments.user", "name profileImage");
 
-    res.json(populatedPost);
+    if (!populatedPost)
+      return res.status(404).json({ message: "Post not found" });
+    res.json(visiblePost(populatedPost));
   } catch (error) {
     res
       .status(
@@ -175,7 +188,7 @@ router.post("/:postId/comment", authenticate, async (req, res) => {
       content.length > 10000
     )
       return res.status(400).json({ message: "Invalid comment" });
-    const post = await Post.findById(req.params.postId);
+    const post = await Post.findOne({ _id: req.params.postId, isActive: true });
 
     if (!post) {
       return res.status(404).json({ message: "Post not found" });
@@ -188,11 +201,13 @@ router.post("/:postId/comment", authenticate, async (req, res) => {
 
     await post.save();
 
-    const populatedPost = await Post.findById(post._id)
+    const populatedPost = await Post.findOne({ _id: post._id, isActive: true })
       .populate("author", "name specialization profileImage")
       .populate("comments.user", "name profileImage");
 
-    res.json(populatedPost);
+    if (!populatedPost)
+      return res.status(404).json({ message: "Post not found" });
+    res.json(visiblePost(populatedPost));
   } catch (error) {
     res
       .status(
