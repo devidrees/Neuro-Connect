@@ -28,7 +28,7 @@ export function messageView(message, session, viewer) {
 export const userView = (user) => {
   const data = user.toObject();
   delete data.password;
-  delete data.recoveryCodeHash;
+  delete data.passwordReset;
   delete data.sessionVersion;
   data.id = String(data._id);
   return data;

@@ -30,9 +30,9 @@ The server issues signed JWTs in HttpOnly, SameSite=Strict cookies with Secure a
 
 ## Password recovery
 
-Registration, administrator activation and the next password login for an account without a code issue a random 128-bit recovery code. Save it in a password manager. The app shows it only during that session for up to five minutes. The database stores its SHA-256 digest. While signed in, open Dashboard → Password recovery and confirm the current password to replace a lost code.
+Choose **Forgot password?** on the sign-in page and enter the account email. Use the latest six-digit code from that inbox to set a new password. Codes expire after ten minutes or five attempts. A new code replaces the old one after a one-minute resend delay. A successful reset signs the account out on every device, including chat. Ordinary sign-in still uses email and password. Administrator enrollment remains separate.
 
-Use Forgot password? on the login page with the account email, saved code and a new password. A successful reset consumes the code, invalidates all earlier sessions and disconnects chat. The next login issues a fresh code. Recovery requires prior enrollment. The application does not send email or issue reset codes based on an email address alone.
+Configure `BREVO_API_KEY` and `EMAIL_FROM` (a verified sender address) on the server before deploying this change. The server sends the recipient address and reset code to Brevo over HTTPS. The database stores a keyed digest with a random nonce, expiry and attempt count. If either setting is missing, password reset is unavailable. Previously saved recovery codes stop working when this version is deployed.
 
 ## Operational limits
 

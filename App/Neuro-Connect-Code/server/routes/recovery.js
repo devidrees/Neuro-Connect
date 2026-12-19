@@ -1,70 +1,127 @@
-import { createHash, randomBytes } from "node:crypto";
+import {
+  createHmac,
+  randomBytes,
+  randomInt,
+  timingSafeEqual,
+} from "node:crypto";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import User, { hashPassword } from "../models/User.js";
-import { allowedIdentity, authenticate } from "../middleware/auth.js";
+import { allowedIdentity } from "../middleware/auth.js";
 
 const router = express.Router();
-const digest = (code) => createHash("sha256").update(code).digest("hex");
+const maxAttempts = 5;
 const invalid = {
-  message: "Check your email and recovery code. Each code works once.",
+  message:
+    "This code is invalid or expired. Check the latest email or request a new code.",
 };
-
-// Bind creation to the password that was just verified. A concurrent login
-// cannot replace a code, and an old login cannot undo a password reset.
-export async function issueRecoveryCode(user, replace = false) {
-  if (user.recoveryCodeHash && !replace) return;
-  const code = randomBytes(16).toString("hex");
-  const result = await User.updateOne(
-    {
-      _id: user._id,
-      password: user.password,
-      recoveryCodeHash: user.recoveryCodeHash ?? { $exists: false },
-    },
-    { $set: { recoveryCodeHash: digest(code) } },
-  );
-  if (result.modifiedCount) return code.match(/.{4}/g).join("-");
-}
-
-router.use(
-  ["/recovery-code", "/reset-password"],
+const limit = (count, options = {}) =>
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 15,
+    limit: count,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: { message: "Too many attempts. Please try again in 15 minutes." },
-  }),
-);
+    ...options,
+  });
 
-router.post("/recovery-code", authenticate, async (req, res, next) => {
+function address(value) {
+  if (typeof value !== "string") return "";
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 &&
+    /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)
+    ? email
+    : "";
+}
+
+// A bare hash of a six-digit code is easy to guess from a database copy.
+function digest(email, nonce, code) {
+  return createHmac("sha256", process.env.JWT_SECRET)
+    .update(JSON.stringify(["password-reset", email, nonce, code]))
+    .digest();
+}
+
+async function deliver(sendOtp, email, code, nonce) {
   try {
-    const password = req.body?.password;
-    const user = await User.findById(req.user.id).select(
-      "+recoveryCodeHash +sessionVersion",
+    await sendOtp(email, code);
+  } catch {
+    // Never log the provider response, destination or OTP.
+    console.error(
+      "Password reset email failed. Check the transactional email service.",
     );
-    if (
-      !user ||
-      !allowedIdentity(user) ||
-      user.sessionVersion !== req.user.sessionVersion ||
-      typeof password !== "string" ||
-      !(await user.comparePassword(password))
-    )
-      return res.status(403).json({ message: "Check your current password." });
-    const recoveryCode = await issueRecoveryCode(user, true);
-    if (!recoveryCode)
-      return res
-        .status(409)
-        .json({ message: "Account changed. Please sign in again." });
-    res.json({ recoveryCode });
-  } catch (error) {
-    next(error);
+    await User.updateOne(
+      { email, "passwordReset.nonce": nonce },
+      { $unset: { passwordReset: 1 } },
+    ).catch(() => console.error("Could not clear undelivered password reset."));
   }
+}
+
+// Apply the same mailbox limit to every address, including unknown accounts.
+const mailboxLimit = limit(5, {
+  keyGenerator: (req) => address(req.body?.email) || "invalid",
 });
 
-router.post("/reset-password", async (req, res, next) => {
+router.post(
+  "/forgot-password",
+  limit(10),
+  mailboxLimit,
+  async (req, res, next) => {
+    try {
+      const email = address(req.body?.email);
+      if (!email)
+        return res
+          .status(400)
+          .json({ message: "Enter a valid email address." });
+      const { sendOtp } = req.app.locals;
+      if (!sendOtp)
+        return res.status(503).json({
+          message:
+            "Password reset emails are temporarily unavailable. Please try again later.",
+        });
+
+      const now = Date.now();
+      const nonce = randomBytes(16).toString("hex");
+      const code = String(randomInt(1_000_000)).padStart(6, "0");
+      // Claim the send atomically so parallel requests cannot bypass the cooldown.
+      const user = await User.findOneAndUpdate(
+        {
+          email,
+          adminSetupPending: { $ne: true },
+          $or: [
+            { "passwordReset.sentAt": { $exists: false } },
+            { "passwordReset.sentAt": { $lte: new Date(now - 60_000) } },
+          ],
+        },
+        {
+          $set: {
+            passwordReset: {
+              nonce,
+              digest: digest(email, nonce, code).toString("hex"),
+              sentAt: new Date(now),
+              expiresAt: new Date(now + 600_000),
+              attempts: 0,
+            },
+          },
+        },
+      ).select("email role isActive");
+
+      // The HTTP response never waits on the email provider or discloses membership.
+      res.status(202).json({
+        message:
+          "If this account is eligible, check your email for a six-digit code.",
+      });
+      if (user && allowedIdentity(user))
+        void deliver(sendOtp, user.email, code, nonce);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post("/reset-password", limit(25), async (req, res, next) => {
   try {
-    const { email, code, password } = req.body || {};
+    const { code, password } = req.body || {};
+    const email = address(req.body?.email);
     if (
       typeof password !== "string" ||
       password.trim().length < 15 ||
@@ -73,25 +130,43 @@ router.post("/reset-password", async (req, res, next) => {
       return res
         .status(400)
         .json({ message: "Use at least 15 characters and at most 72 bytes." });
-    const cleanCode =
-      typeof code === "string" ? code.toLowerCase().replace(/[\s-]/g, "") : "";
-    if (typeof email !== "string" || !/^[a-f0-9]{32}$/.test(cleanCode))
+    if (!email || typeof code !== "string" || !/^\d{6}$/.test(code))
       return res.status(400).json(invalid);
-    const match = {
-      email: email.trim().toLowerCase(),
-      recoveryCodeHash: digest(cleanCode),
-      adminSetupPending: { $ne: true },
-    };
-    const user = await User.findOne(match).select("+sessionVersion");
-    if (!user || !allowedIdentity(user)) return res.status(400).json(invalid);
 
-    // Consume the code and invalidate every existing JWT in the same write.
-    // Login records expire via their TTL index, including any in-flight login.
-    const result = await User.updateOne(
-      { ...match, _id: user._id, role: user.role },
+    // Reserve one attempt before comparing, including for concurrent submissions.
+    const user = await User.findOneAndUpdate(
       {
-        $set: { password: await hashPassword(password) },
-        $unset: { recoveryCodeHash: 1 },
+        email,
+        adminSetupPending: { $ne: true },
+        "passwordReset.expiresAt": { $gt: new Date() },
+        "passwordReset.attempts": { $lt: maxAttempts },
+      },
+      { $inc: { "passwordReset.attempts": 1 } },
+    ).select("+passwordReset +sessionVersion");
+    if (!user || !allowedIdentity(user)) return res.status(400).json(invalid);
+    const challenge = user.passwordReset;
+    if (
+      !timingSafeEqual(
+        Buffer.from(challenge.digest, "hex"),
+        digest(email, challenge.nonce, code),
+      )
+    )
+      return res.status(400).json(invalid);
+
+    // Recheck expiry and nonce after hashing. Only one reset can consume the OTP.
+    const hash = await hashPassword(password);
+    const result = await User.updateOne(
+      {
+        _id: user._id,
+        email,
+        role: user.role,
+        adminSetupPending: { $ne: true },
+        "passwordReset.nonce": challenge.nonce,
+        "passwordReset.expiresAt": { $gt: new Date() },
+      },
+      {
+        $set: { password: hash },
+        $unset: { passwordReset: 1 },
         $inc: { sessionVersion: 1 },
       },
     );

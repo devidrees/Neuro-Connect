@@ -18,7 +18,7 @@ process.env.ADMIN_SETUP_EXPIRES_AT = new Date(
 ).toISOString();
 delete process.env.GEMINI_API_KEY;
 delete process.env.GEMINI_MODEL;
-let mongo, browser, server, io;
+let mongo, browser, app, server, io;
 const password = "Browser-synthetic-only!";
 const errors = [];
 let checks = 0;
@@ -32,7 +32,9 @@ try {
   });
   await mongoose.connect(mongo.getUri());
   await prepareAdmin();
-  ({ server, io } = createApplication());
+  const inbox = new Map();
+  const sendOtp = async (email, code) => inbox.set(email, code);
+  ({ app, server, io } = createApplication({ sendOtp }));
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + server.address().port;
   process.env.CLIENT_URL = base;
@@ -254,23 +256,9 @@ try {
   const recovery = await createPage();
   const address = "recovery@example.test";
   await register(recovery, "Synthetic Recovery", address);
-  const showCode = async () => {
-    await recovery.getByRole("button", { name: "Show recovery code" }).click();
-    const code = await recovery
-      .locator("section[aria-label='Password recovery'] code")
-      .innerText();
-    await recovery.getByRole("button", { name: "I’ve saved it" }).click();
-    return code;
-  };
-  const initial = await showCode();
-  await recovery
-    .locator("summary")
-    .filter({ hasText: "Password recovery" })
-    .click();
-  await recovery.getByLabel("Current password").fill(password);
-  await recovery.getByRole("button", { name: "Generate new code" }).click();
-  const code = await showCode();
-  expect(code).not.toBe(initial);
+  await expect(
+    recovery.getByText(/recovery code|password recovery/i),
+  ).toHaveCount(0);
   await recovery.getByRole("button", { name: "Logout", exact: true }).click();
   await expect(recovery).toHaveURL(base + "/");
   await recovery.setViewportSize({ width: 390, height: 844 });
@@ -278,7 +266,32 @@ try {
   await recovery.locator("#email").fill(address);
   await recovery.getByRole("link", { name: "Forgot password?" }).click();
   await expect(recovery.getByLabel("Email address")).toHaveValue(address);
-  await recovery.getByLabel("Recovery code").fill(code);
+  const send = recovery.getByRole("button", { name: "Send code" });
+  app.locals.sendOtp = null;
+  await send.click();
+  await expect(recovery.getByRole("alert")).toContainText(
+    "temporarily unavailable",
+  );
+  expect(inbox.has(address)).toBe(false);
+  await expect(recovery.getByLabel("Email address")).toHaveValue(address);
+  pass("missing sender configuration shows an error without claiming delivery");
+  app.locals.sendOtp = sendOtp;
+  await send.click();
+  await expect(
+    recovery.getByRole("heading", { name: "Check your email" }),
+  ).toBeVisible();
+  await expect(
+    recovery.getByRole("button", { name: /Resend code in/ }),
+  ).toBeDisabled();
+  const code = inbox.get(address);
+  expect(code).toMatch(/^\d{6}$/);
+  await expect(recovery.getByText(code)).toHaveCount(0);
+  expect(
+    await recovery.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  const otp = recovery.getByLabel("Email code (OTP)");
+  await otp.fill(code);
+
   const nextPassword = "Synthetic replacement password";
   await recovery.getByLabel("New password", { exact: true }).fill(nextPassword);
   await recovery
@@ -290,6 +303,10 @@ try {
     "Passwords do not match.",
   );
   await recovery.getByLabel("Confirm new password").fill(nextPassword);
+  await otp.fill(code === "000000" ? "000001" : "000000");
+  await submitReset.click();
+  await expect(recovery.getByRole("alert")).toContainText("invalid or expired");
+  await otp.fill(code);
   await submitReset.click();
   await expect(
     recovery.getByRole("heading", { name: "Password updated" }),
@@ -299,9 +316,11 @@ try {
   await recovery.locator("#password").fill(nextPassword);
   await recovery.getByRole("button", { name: "Sign In", exact: true }).click();
   await expect(recovery).toHaveURL(base + "/dashboard");
-  expect(await showCode()).not.toBe(code);
+  await expect(
+    recovery.getByText(/recovery code|password recovery/i),
+  ).toHaveCount(0);
   pass(
-    "mobile forgot-password flow, code replacement, confirmation, re-login and new code",
+    "mobile email OTP reset, wrong code, password confirmation and sign-in with new password",
   );
   fs.mkdirSync("test-results", { recursive: true });
   await student.screenshot({
