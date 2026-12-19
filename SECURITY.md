@@ -30,17 +30,11 @@ The server issues signed JWTs in HttpOnly, SameSite=Strict cookies with Secure a
 
 ## Password recovery
 
-Choose **Forgot password?** on the sign-in page and enter the account email. Use the latest six-digit code from that inbox to set a new password. Codes expire after ten minutes or five attempts. A new code replaces the old one after a one-minute resend delay. A successful reset signs the account out on every device, including chat. Ordinary sign-in still uses email and password. Administrator enrollment remains separate.
+Open **Dashboard → Recovery passkey** while signed in, enter your current password and choose **Create passkey**. Use a trusted device or password manager with a screen lock. Each account supports one recovery passkey. Replacing or removing it revokes the previous credential. Also delete stale copies in the device’s passkey settings.
 
-The server stores a keyed digest with a random nonce, expiry and attempt count. It signs each delivery request and sends it over HTTPS to the [owner's mail script](App/Neuro-Connect-Code/server/mail/Code.gs). Google handles the recipient address, code and delivery. The sender address is visible to recipients. Previously saved recovery codes stop working when this version is deployed.
+Choose **Forgot password? → Use a passkey** on the same site and verify with the device. Confirm the selected account, then set a new password within five minutes. The reset signs out all sessions, including chat. Ordinary sign-in and first-time administrator activation stay separate. No email is sent. Without an enrolled, accessible passkey there is no self-service reset. Previously saved recovery codes no longer work.
 
-### Connect the sender before releasing
-
-1. Sign in with the Google account that should send resets. A dedicated mailbox keeps your personal address private. Open [a new Apps Script project](https://script.google.com/home/projects/create), replace the sample code with [Code.gs](App/Neuro-Connect-Code/server/mail/Code.gs) and save.
-2. Run `initializeMail` once and approve the send-email permission. This creates a private `OTP_MAIL_KEY` under **Project Settings → Script Properties**. Keep the project private. Never paste that key into source code, chat or a browser client.
-3. Choose **Deploy → New deployment → Web app**. Run as **Me**, with access for **Anyone** so Render can reach it without a Google login. Only the endpoint needs public access. The script checks the request signature, timestamp and nonce before sending one fixed reset message. If your organization prohibits public web apps, leave that restriction intact.
-4. In the Render service environment, set `OTP_SCRIPT_URL` to the deployment URL ending in `/exec` and `OTP_MAIL_KEY` to the script property from step 2. For a local server, use its ignored `.env` file. Both settings are required. Restart after changes.
-5. Verify receipt and sign-in with a test account you control. Monitor [Google's email quotas](https://developers.google.com/apps-script/guides/services/quotas). For key rotation, delete only the `OTP_MAIL_KEY` script property, run `initializeMail` again, then update the server. To disable sending, archive the web app deployment.
+WebAuthn requires HTTPS or localhost. The server checks the exact frontend origin against the Render URL or configured client origins and verifies the relying party hostname. The local and hosted sites need separate enrollment. Challenges expire after two minutes and are consumed once. A verified assertion issues a short-lived, HttpOnly reset cookie. Only its digest is stored. The server stores the passkey public key and credential metadata. The private key and device unlock information remain with the authenticator or its passkey provider.
 
 ## Operational limits
 

@@ -8,15 +8,13 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import { io as connect } from "socket.io-client";
 import { createApplication } from "../app.js";
 import User from "../models/User.js";
-import { createEmailSender } from "../email.js";
+import Challenge from "../models/PasskeyChallenge.js";
 import Session from "../models/Session.js";
 import Message from "../models/Message.js";
 import Upload from "../models/Upload.js";
 import { validateConfig, allowOrigin } from "../config.js";
 import { prepareAdmin } from "../adminSetup.js";
-const inbox = new Map();
-let app,
-  mongo,
+let mongo,
   server,
   io,
   base,
@@ -130,11 +128,7 @@ before(
       Message.init(),
       Upload.init(),
     ]);
-    const sendOtp = async (email, code) => {
-      if (!inbox.has(email)) inbox.set(email, []);
-      inbox.get(email).push(code);
-    };
-    ({ app, server, io } = createApplication({ sendOtp }));
+    ({ server, io } = createApplication());
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     base = "http://127.0.0.1:" + server.address().port;
     process.env.CLIENT_URL = base;
@@ -188,8 +182,6 @@ test("health, SPA deep links and API 404 routing", async () => {
   assert.equal(allowOrigin("https://untrusted.example"), false);
 });
 test("only the invited admin can activate once, including concurrent submissions and restarts", async () => {
-  assert.equal((await requestCode(adminAddress)).status, 202);
-  assert.equal(inbox.has(adminAddress), false);
   const activate = (changes = {}) =>
     api("/api/auth/admin-setup", {
       body: {
@@ -811,28 +803,20 @@ test("AI missing credentials fail gracefully, malformed input and IDs do not cra
   );
 });
 
-function requestCode(email, ip = "192.0.2.1") {
-  return api("/api/auth/forgot-password", {
-    body: { email },
-    headers: { "X-Forwarded-For": ip },
-  });
-}
+const site = "https://neuro-connect.example.test";
 const replacement = "Another synthetic password!";
-const reset = (email, code, newPassword = replacement) =>
-  api("/api/auth/reset-password", {
-    body: { email, code, password: newPassword },
-  });
+const passRequest = (path, body = {}, token, origin = site) =>
+  api("/api/auth/passkey" + path, { token, body, headers: { Origin: origin } });
 
-test("email reset gives a neutral response, sends once and revokes sessions and chat atomically", async () => {
-  const email = "recover@example.test";
+test("enrollment confirms the current password, origin and session and consumes each challenge once", async () => {
+  process.env.CLIENT_URL = site;
+  const email = "passkey-enroll@example.test";
   const signup = await api("/api/auth/register", {
     body: credentials("student", email),
   });
-  const login = (password) =>
-    api("/api/auth/login", { body: { email, password } });
-  const another = await login(password);
+  const login = await api("/api/auth/login", { body: { email, password } });
   assert.equal(signup.data.recoveryCode, undefined);
-  assert.equal(another.data.recoveryCode, undefined);
+  assert.equal(login.data.recoveryCode, undefined);
   assert.equal(
     (
       await api("/api/auth/recovery-code", {
@@ -842,192 +826,183 @@ test("email reset gives a neutral response, sends once and revokes sessions and 
     ).status,
     404,
   );
-  assert.equal((await reset(email, "a".repeat(32))).status, 400);
-  assert.equal(inbox.has(email), false);
-
-  const unknown = await requestCode("unknown@example.test");
-  assert.equal(unknown.status, 202);
-  assert.equal(inbox.has("unknown@example.test"), false);
-  const requests = await Promise.all([
-    requestCode("  RECOVER@example.test "),
-    requestCode(email),
-  ]);
-  for (const response of requests) {
-    assert.equal(response.status, 202);
-    assert.deepEqual(response.data, unknown.data);
-    assert.equal(response.cookie, undefined);
-  }
-  assert.equal(inbox.get(email).length, 1);
-  const [code] = inbox.get(email);
-  assert.match(code, /^\d{6}$/);
-  const record = await User.findOne({ email }).select("+passwordReset");
-  assert.match(record.passwordReset.digest, /^[a-f0-9]{64}$/);
   assert.equal(
-    record.passwordReset.expiresAt - record.passwordReset.sentAt,
-    600000,
+    (await api("/api/auth/forgot-password", { body: { email } })).status,
+    404,
+  );
+  const options = "/enroll/options";
+  assert.equal((await passRequest(options, { password })).status, 401);
+  assert.equal(
+    (await passRequest(options, { password: "incorrect" }, signup.token))
+      .status,
+    403,
   );
   assert.equal(
-    Object.values(record.passwordReset.toObject()).includes(code),
-    false,
+    (
+      await passRequest(
+        options,
+        { password },
+        signup.token,
+        "https://untrusted.example",
+      )
+    ).status,
+    403,
   );
-  assert.equal((await User.findOne({ email })).passwordReset, undefined);
+  const result = await passRequest(options, { password }, signup.token);
+  assert.equal(result.status, 200);
+  assert.equal(result.data.rp.id, new URL(site).hostname);
+  assert.equal(result.data.authenticatorSelection.residentKey, "required");
+  assert.equal(result.data.authenticatorSelection.userVerification, "required");
+  const challenge = result.data.challenge;
+  const invalid = { challenge, credential: {} };
   assert.equal(
-    (await api("/api/auth/me", { token: signup.token })).data.passwordReset,
-    undefined,
+    (await passRequest("/enroll", invalid, login.token)).status,
+    400,
   );
-  assert.equal((await login(password)).data.user.passwordReset, undefined);
-  assert.equal((await reset("unknown@example.test", code)).status, 400);
-  assert.equal((await reset(email, code, "weak")).status, 400);
-  const socket = await socketFor(signup.token);
-  const disconnected = wait(socket, "disconnect");
-  const attempts = await Promise.all([
-    reset("  RECOVER@example.test ", code),
-    reset(email, code),
-  ]);
-  assert.deepEqual(attempts.map((r) => r.status).sort(), [204, 400]);
-  await disconnected;
-  assert.equal((await reset(email, code)).status, 400);
+  assert.ok(await Challenge.exists({ _id: challenge }));
   assert.equal(
-    (await User.findOne({ email }).select("+passwordReset")).passwordReset,
-    undefined,
+    (await passRequest("/enroll", invalid, signup.token)).status,
+    400,
   );
-  for (const token of [another.token, signup.token]) {
-    assert.equal((await api("/api/auth/me", { token })).status, 401);
-  }
-  assert.equal((await login(password)).status, 401);
-  const current = await login(replacement);
-  assert.equal(current.status, 200);
-  assert.equal(current.data.recoveryCode, undefined);
+  assert.equal(await Challenge.exists({ _id: challenge }), null);
   assert.equal(
-    (await api("/api/auth/me", { token: current.token })).status,
-    200,
+    (await api("/api/auth/passkey", { token: signup.token })).data.enrolledAt,
+    null,
   );
   assert.equal(
-    (await api("/api/admin/stats", { token: current.token })).status,
+    (await passRequest("/remove", { password: "wrong" }, login.token)).status,
     403,
   );
 });
 
-test("attempts are capped, resends supersede old challenges and expired codes fail", async () => {
-  const email = "expiry@example.test";
+test("recovery options reveal no account data and an expired or invalid assertion never authorizes a reset", async () => {
+  const options = await passRequest("/recover/options");
+  assert.equal(options.status, 200);
+  assert.equal(options.data.userVerification, "required");
+  assert.equal(options.data.allowCredentials?.length ?? 0, 0);
+  const challenge = options.data.challenge;
+  await Challenge.updateOne(
+    { _id: challenge },
+    { $set: { expiresAt: new Date(0) } },
+  );
+  const result = await passRequest("/recover", { challenge, credential: {} });
+  assert.equal(result.status, 400);
+  assert.equal(result.cookie, undefined);
+  const fresh = await passRequest("/recover/options");
+  const invalid = await passRequest("/recover", {
+    challenge: fresh.data.challenge,
+    credential: { id: "unknown", response: { userHandle: "invalid" } },
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.cookie, undefined);
+  assert.equal(
+    (
+      await api("/api/auth/reset-password", {
+        body: { account: adminAddress, code: "123456", password: replacement },
+        headers: { Origin: site },
+      })
+    ).status,
+    400,
+  );
+});
+
+// The browser suite verifies the entire WebAuthn ceremony. Seed only the
+// post-verification state here to test expiry, account binding and concurrency.
+async function seedGrant(email, ttl = 60000) {
+  const grant = randomBytes(32).toString("hex");
+  const user = await User.findOneAndUpdate(
+    { email },
+    {
+      $set: {
+        passkey: {
+          credentialId: randomBytes(32).toString("base64url"),
+          rpID: new URL(site).hostname,
+          userHandle: randomBytes(32).toString("base64url"),
+          enrolledAt: new Date(),
+          resetHash: createHash("sha256").update(grant).digest("hex"),
+          resetExpiresAt: new Date(Date.now() + ttl),
+        },
+      },
+    },
+  );
+  return "__Host-neuro-reset=" + user.id + "." + grant;
+}
+const reset = (account, cookie, password = replacement) =>
+  api("/api/auth/reset-password", {
+    body: { account, password },
+    headers: { Origin: site, Cookie: cookie },
+  });
+
+test("passkey recovery is account-bound, expires, runs once and revokes every login and active chat", async () => {
+  const email = "recover@example.test";
+  const signup = await api("/api/auth/register", {
+    body: credentials("student", email),
+  });
+  const login = (password) =>
+    api("/api/auth/login", { body: { email, password } });
+  const another = await login(password);
+  assert.equal((await reset(email, await seedGrant(email, -1000))).status, 400);
+  const cookie = await seedGrant(email);
+  assert.equal((await reset(email, cookie, "weak")).status, 400);
+  assert.equal((await reset(adminAddress, cookie)).status, 400);
+  assert.equal((await reset(email, cookie + "a")).status, 400);
+  assert.equal(
+    (await api("/api/auth/me", { token: another.token })).data.passkey,
+    undefined,
+  );
+  assert.equal((await login(password)).data.user.passkey, undefined);
+  const socket = await socketFor(signup.token);
+  const disconnected = wait(socket, "disconnect");
+  const results = await Promise.all([
+    reset(email, cookie),
+    reset(email, cookie),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [204, 400]);
+  await disconnected;
+  assert.equal((await reset(email, cookie)).status, 400);
+  for (const token of [signup.token, another.token])
+    assert.equal((await api("/api/auth/me", { token })).status, 401);
+  assert.equal((await login(password)).status, 401);
+  const current = await login(replacement);
+  assert.equal(current.status, 200);
+  assert.equal(
+    (await api("/api/admin/stats", { token: current.token })).status,
+    403,
+  );
+  const pending = await seedGrant(email);
+  assert.equal(
+    (await passRequest("/remove", { password: replacement }, current.token))
+      .status,
+    204,
+  );
+  assert.equal((await reset(email, pending)).status, 400);
+});
+
+test("doctor approval and sole administrator restrictions survive password recovery", async () => {
+  const email = "pending-recovery@example.test";
   await User.create(credentials("doctor", email));
-  const send = () => requestCode(email, "192.0.2.2");
-  const challenge = async () =>
-    (await User.findOne({ email }).select("+passwordReset")).passwordReset;
-  await send();
-  const code = inbox.get(email)[0];
-  const wrong = code === "000000" ? "000001" : "000000";
-  const failures = await Promise.all(
-    Array.from({ length: 6 }, () => reset(email, wrong)),
-  );
-  assert.ok(failures.every((r) => r.status === 400));
-  const initial = await challenge();
-  assert.equal(initial.attempts, 5);
-  assert.equal((await reset(email, code)).status, 400);
-  await User.updateOne(
-    { email },
-    { $set: { "passwordReset.sentAt": new Date(0) } },
-  );
-  await send();
-  const second = await challenge();
-  assert.notEqual(initial.nonce, second.nonce);
-  assert.equal(second.attempts, 0);
-  const latest = inbox.get(email)[1];
-  if (code !== latest) assert.equal((await reset(email, code)).status, 400);
-  await User.updateOne(
-    { email },
-    { $set: { "passwordReset.expiresAt": new Date(0) } },
-  );
-  assert.equal((await reset(email, latest)).status, 400);
-  await User.updateOne(
-    { email },
-    { $set: { "passwordReset.sentAt": new Date(0) } },
-  );
-  await send();
-  assert.equal((await reset(email, inbox.get(email)[2])).status, 204);
-  const doctor = await User.findOne({ email });
-  assert.equal(doctor.isActive, false);
-  assert.equal(doctor.verificationStatus, "pending");
+  assert.equal((await reset(email, await seedGrant(email))).status, 204);
   assert.equal(
     (await api("/api/auth/login", { body: { email, password: replacement } }))
       .status,
     403,
   );
-});
-
-test("the activated administrator keeps sole access after email recovery", async () => {
   await User.updateOne(
     { email: adminAddress },
     { $unset: { sessionVersion: 1 } },
   );
   const login = (password) =>
     api("/api/auth/login", { body: { email: adminAddress, password } });
-  const first = await login(password);
-  assert.equal(first.data.recoveryCode, undefined);
-  assert.equal((await requestCode(adminAddress)).status, 202);
-  const usersBefore = await api("/api/admin/users", { token: first.token });
-  assert.ok(usersBefore.data.every((user) => user.passwordReset === undefined));
-  const changed = "Replacement synthetic admin password";
+  const original = await login(password);
+  const cookie = await seedGrant(adminAddress);
+  const users = await api("/api/admin/users", { token: original.token });
+  assert.ok(users.data.every((user) => user.passkey === undefined));
+  assert.equal((await reset(adminAddress, cookie)).status, 204);
   assert.equal(
-    (await reset(adminAddress, inbox.get(adminAddress)[0], changed)).status,
-    204,
-  );
-  assert.equal(
-    (await api("/api/admin/users", { token: first.token })).status,
+    (await api("/api/admin/users", { token: original.token })).status,
     401,
   );
-  const newLogin = await login(changed);
-  assert.equal(newLogin.data.user.role, "admin");
-  const users = await api("/api/admin/users", { token: newLogin.token });
-  assert.equal(users.status, 200);
-  assert.equal(users.data.filter((user) => user.role === "admin").length, 1);
-});
-
-test("missing email settings, delivery rejection and request limits", async () => {
-  const email = "mail-test@example.test";
-  await User.create(credentials("student", email));
-  const originalSender = app.locals.sendOtp;
-  try {
-    app.locals.sendOtp = createEmailSender(undefined, {});
-    assert.equal(app.locals.sendOtp, null);
-    assert.equal((await requestCode(email)).status, 503);
-    assert.equal((await requestCode("nobody@example.test")).status, 503);
-    assert.equal((await requestCode({})).status, 400);
-    app.locals.sendOtp = createEmailSender(
-      async () => ({ status: 200, json: async () => ({ accepted: false }) }),
-      {
-        OTP_SCRIPT_URL: "https://script.google.com/macros/s/synthetic/exec",
-        OTP_MAIL_KEY: randomBytes(32).toString("hex"),
-      },
-    );
-    const fail = await requestCode(email, "192.0.2.3");
-    assert.equal(fail.status, 202);
-    const hasReset = () =>
-      User.exists({ email, passwordReset: { $exists: true } });
-    for (let i = 0; i < 50 && (await hasReset()); i++)
-      await new Promise((r) => setTimeout(r, 10));
-    assert.equal(await hasReset(), null);
-    app.locals.sendOtp = originalSender;
-    assert.equal((await requestCode(email, "192.0.2.3")).status, 202);
-    for (let i = 0; i < 8; i++)
-      assert.equal(
-        (await requestCode("unknown-" + i + "@example.test", "192.0.2.3"))
-          .status,
-        202,
-      );
-    assert.equal(inbox.get(email).length, 1);
-    assert.equal((await requestCode(email, "192.0.2.3")).status, 429);
-    for (let i = 0; i < 5; i++)
-      assert.equal(
-        (await requestCode("shared@example.test", "192.0.2." + (10 + i)))
-          .status,
-        202,
-      );
-    assert.equal(
-      (await requestCode(" SHARED@example.test ", "192.0.2.20")).status,
-      429,
-    );
-  } finally {
-    app.locals.sendOtp = originalSender;
-  }
+  const current = await login(replacement);
+  assert.equal(current.data.user.role, "admin");
+  assert.equal(await User.countDocuments({ role: "admin" }), 1);
 });

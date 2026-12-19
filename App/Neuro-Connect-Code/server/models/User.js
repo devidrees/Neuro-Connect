@@ -26,14 +26,17 @@ const userSchema = new mongoose.Schema(
       default: "student",
     },
     adminSetupPending: { type: Boolean, select: false },
-    passwordReset: {
+    passkey: {
       type: new mongoose.Schema(
         {
-          nonce: String,
-          digest: String,
-          expiresAt: Date,
-          sentAt: Date,
-          attempts: Number,
+          credentialId: String,
+          publicKey: Buffer,
+          userHandle: String,
+          counter: Number,
+          rpID: String,
+          enrolledAt: Date,
+          resetHash: String,
+          resetExpiresAt: Date,
         },
         { _id: false },
       ),
@@ -99,6 +102,7 @@ const userSchema = new mongoose.Schema(
   },
 );
 
+userSchema.index({ "passkey.credentialId": 1 }, { unique: true, sparse: true });
 userSchema.index(
   { role: 1 },
   { unique: true, partialFilterExpression: { role: "admin" } },

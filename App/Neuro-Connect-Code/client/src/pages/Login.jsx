@@ -108,7 +108,7 @@ const Login = ({ setup = false }) => {
                   {setup ? 'New password' : 'Password'}
                 </label>
                 {!setup && (
-                  <Link to="/forgot-password" state={{ email: formData.email }}
+                  <Link to="/forgot-password"
                     className="text-emerald-700 hover:underline">
                     Forgot password?
                   </Link>

@@ -18,7 +18,7 @@ process.env.ADMIN_SETUP_EXPIRES_AT = new Date(
 ).toISOString();
 delete process.env.GEMINI_API_KEY;
 delete process.env.GEMINI_MODEL;
-let mongo, browser, app, server, io;
+let mongo, browser, server, io;
 const password = "Browser-synthetic-only!";
 const errors = [];
 let checks = 0;
@@ -32,11 +32,9 @@ try {
   });
   await mongoose.connect(mongo.getUri());
   await prepareAdmin();
-  const inbox = new Map();
-  const sendOtp = async (email, code) => inbox.set(email, code);
-  ({ app, server, io } = createApplication({ sendOtp }));
+  ({ server, io } = createApplication());
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const base = "http://127.0.0.1:" + server.address().port;
+  const base = "http://localhost:" + server.address().port;
   process.env.CLIENT_URL = base;
   browser = await chromium.launch({
     headless: true,
@@ -255,43 +253,86 @@ try {
   pass("mobile home layout remains within the viewport");
   const recovery = await createPage();
   const address = "recovery@example.test";
+  const cdp = await recovery.context().newCDPSession(recovery);
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send(
+    "WebAuthn.addVirtualAuthenticator",
+    {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    },
+  );
   await register(recovery, "Synthetic Recovery", address);
-  await expect(
-    recovery.getByText(/recovery code|password recovery/i),
-  ).toHaveCount(0);
+  const settings = recovery
+    .locator("details")
+    .filter({ hasText: "Recovery passkey" });
+  await settings.locator("summary").click();
+  const currentPassword = settings.getByLabel("Current password");
+  await currentPassword.fill("Incorrect synthetic password");
+  await settings.getByRole("button", { name: "Create passkey" }).click();
+  await expect(settings.getByRole("alert")).toContainText("current password");
+  await currentPassword.fill(password);
+  await settings.getByRole("button", { name: "Create passkey" }).click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Recovery passkey enabled",
+  );
+  const keys = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+  expect(keys.credentials.length).toBe(1);
+  expect(keys.credentials[0].isResidentCredential).toBe(true);
+  await currentPassword.fill(password);
+  await settings.getByRole("button", { name: "Replace passkey" }).click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Recovery passkey enabled",
+  );
+  const replacementKeys = await cdp.send("WebAuthn.getCredentials", {
+    authenticatorId,
+  });
+  expect(replacementKeys.credentials).toHaveLength(1);
+  expect(replacementKeys.credentials[0].credentialId).not.toBe(
+    keys.credentials[0].credentialId,
+  );
+  pass(
+    "password-confirmed enrollment creates a discoverable passkey on a virtual authenticator",
+  );
+
   await recovery.getByRole("button", { name: "Logout", exact: true }).click();
   await expect(recovery).toHaveURL(base + "/");
   await recovery.setViewportSize({ width: 390, height: 844 });
   await recovery.goto(base + "/login");
-  await recovery.locator("#email").fill(address);
   await recovery.getByRole("link", { name: "Forgot password?" }).click();
-  await expect(recovery.getByLabel("Email address")).toHaveValue(address);
-  const send = recovery.getByRole("button", { name: "Send code" });
-  app.locals.sendOtp = null;
-  await send.click();
-  await expect(recovery.getByRole("alert")).toContainText(
-    "temporarily unavailable",
+  const verify = recovery.getByRole("button", { name: "Use a passkey" });
+  await expect(verify).toBeVisible();
+  await expect(recovery.locator("input[type=email]")).toHaveCount(0);
+  let assertion;
+  recovery.on("request", (request) => {
+    if (request.url() === base + "/api/auth/passkey/recover")
+      assertion = request.postDataJSON();
+  });
+  await verify.click();
+  await expect(recovery.getByText(/Passkey verified for/)).toBeVisible();
+  expect((await recovery.request.get(base + "/api/auth/me")).status()).toBe(
+    401,
   );
-  expect(inbox.has(address)).toBe(false);
-  await expect(recovery.getByLabel("Email address")).toHaveValue(address);
-  pass("missing sender configuration shows an error without claiming delivery");
-  app.locals.sendOtp = sendOtp;
-  await send.click();
-  await expect(
-    recovery.getByRole("heading", { name: "Check your email" }),
-  ).toBeVisible();
-  await expect(
-    recovery.getByRole("button", { name: /Resend code in/ }),
-  ).toBeDisabled();
-  const code = inbox.get(address);
-  expect(code).toMatch(/^\d{6}$/);
-  await expect(recovery.getByText(code)).toHaveCount(0);
+  const replay = await recovery.request.post(
+    base + "/api/auth/passkey/recover",
+    {
+      data: assertion,
+      headers: { Origin: base },
+    },
+  );
+  expect(replay.status()).toBe(400);
+  pass(
+    "device verification grants only password recovery and rejects replay of the same assertion",
+  );
   expect(
     await recovery.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
-  const otp = recovery.getByLabel("Email code (OTP)");
-  await otp.fill(code);
-
   const nextPassword = "Synthetic replacement password";
   await recovery.getByLabel("New password", { exact: true }).fill(nextPassword);
   await recovery
@@ -303,10 +344,6 @@ try {
     "Passwords do not match.",
   );
   await recovery.getByLabel("Confirm new password").fill(nextPassword);
-  await otp.fill(code === "000000" ? "000001" : "000000");
-  await submitReset.click();
-  await expect(recovery.getByRole("alert")).toContainText("invalid or expired");
-  await otp.fill(code);
   await submitReset.click();
   await expect(
     recovery.getByRole("heading", { name: "Password updated" }),
@@ -316,11 +353,24 @@ try {
   await recovery.locator("#password").fill(nextPassword);
   await recovery.getByRole("button", { name: "Sign In", exact: true }).click();
   await expect(recovery).toHaveURL(base + "/dashboard");
-  await expect(
-    recovery.getByText(/recovery code|password recovery/i),
-  ).toHaveCount(0);
   pass(
-    "mobile email OTP reset, wrong code, password confirmation and sign-in with new password",
+    "mobile passkey recovery, password confirmation and sign-in with the new password",
+  );
+  await settings.locator("summary").click();
+  await currentPassword.fill(nextPassword);
+  recovery.once("dialog", (dialog) => dialog.accept());
+  await settings.getByRole("button", { name: "Remove passkey" }).click();
+  await expect(settings.getByRole("status")).toContainText("Passkey removed");
+  await recovery.setViewportSize({ width: 1440, height: 1000 });
+  await recovery.getByRole("button", { name: "Logout", exact: true }).click();
+  await expect(recovery).toHaveURL(base + "/");
+  await recovery.goto(base + "/forgot-password");
+  await verify.click();
+  await expect(recovery.getByRole("alert")).toContainText(
+    "verification failed",
+  );
+  pass(
+    "removing a passkey revokes the copy still present on the virtual device",
   );
   fs.mkdirSync("test-results", { recursive: true });
   await student.screenshot({

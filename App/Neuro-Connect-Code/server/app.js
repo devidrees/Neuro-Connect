@@ -9,7 +9,6 @@ import { Server } from "socket.io";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import { allowOrigin } from "./config.js";
-import { createEmailSender } from "./email.js";
 import authRoutes from "./routes/auth.js";
 import userRoutes from "./routes/users.js";
 import postRoutes from "./routes/posts.js";
@@ -19,10 +18,9 @@ import adminRoutes from "./routes/admin.js";
 import aiRoutes from "./routes/ai.js";
 import fileRoutes from "./uploads.js";
 import socketHandler, { broadcast } from "./socket/socketHandler.js";
-export function createApplication({ sendOtp = createEmailSender() } = {}) {
+export function createApplication() {
   const app = express(),
     server = createServer(app);
-  app.locals.sendOtp = sendOtp;
   if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
   app.disable("x-powered-by");
   app.use(

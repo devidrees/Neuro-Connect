@@ -42,7 +42,7 @@ export async function prepareAdmin() {
     { _id: existing._id, email: previous, role: "admin" },
     {
       $set: { ...fields, password: await hashPassword(unusablePassword) },
-      $unset: { passwordReset: 1 },
+      $unset: { passkey: 1 },
       $inc: { sessionVersion: 1 },
     },
   );
