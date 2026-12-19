@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Brain, Mail, Lock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { MIN_PASSWORD_LENGTH, passwordError, passwordHint } from '../../../shared/password.js';
 
 const Login = ({ setup = false }) => {
   const [code] = useState(() => setup ? window.location.hash.slice(1) : '');
@@ -31,6 +32,11 @@ const Login = ({ setup = false }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const message = setup && passwordError(formData.password);
+    if (message) {
+      setError(message);
+      return;
+    }
     if (setup && formData.password !== formData.confirmPassword) {
       setError('Passwords do not match.');
       return;
@@ -70,7 +76,7 @@ const Login = ({ setup = false }) => {
 
           {/* Error Message */}
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg mb-6">
+            <div role="alert" className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg mb-6">
               {error}
             </div>
           )}
@@ -123,14 +129,16 @@ const Login = ({ setup = false }) => {
                   name="password"
                   type="password"
                   autoComplete={setup ? 'new-password' : 'current-password'}
-                  minLength={setup ? 15 : undefined}
+                  minLength={setup ? MIN_PASSWORD_LENGTH : undefined}
+                  aria-describedby={setup ? 'password-hint' : undefined}
                   required
                   className="w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
-                  placeholder={setup ? 'At least 15 characters' : 'Enter your password'}
+                  placeholder={setup ? 'Create a password' : 'Enter your password'}
                   value={formData.password}
                   onChange={handleChange}
                 />
               </div>
+              {setup && <p id="password-hint" className="mt-2 text-sm text-gray-600">{passwordHint}</p>}
             </div>
 
             {setup && (

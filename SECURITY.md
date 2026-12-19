@@ -20,6 +20,8 @@ Anonymous sessions redact student identity from doctor-facing API and Socket.IO 
 
 ## Sign-in and administrator setup
 
+New passwords require at least eight characters, including a number and a symbol. The maximum is 72 UTF-8 bytes. Existing passwords continue to work until changed.
+
 The server reserves the normalized ADMIN_EMAIL address. Public registration cannot create an administrator or claim that address. A partial unique index limits the database to one administrator. Login and every authenticated request check the current role and configured address.
 
 For first sign-in, generate 32 cryptographically random bytes as lowercase hex. Set ADMIN_SETUP_HASH to the SHA-256 hex digest of the normalized address, a colon and that code. Set ADMIN_SETUP_EXPIRES_AT to a short UTC deadline. To transfer an existing demo admin, set ADMIN_MIGRATE_FROM to its exact email. The server replaces its password and disables the account until activation. It refuses to promote a public account. Provide the owner a private /admin/setup link with the code in the URL fragment over a trusted channel. Anyone with the unused link and address can activate the account. This flow relies on private delivery of the link for identity verification.

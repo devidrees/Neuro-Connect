@@ -9,6 +9,7 @@ import mongoose from "../App/Neuro-Connect-Code/server/node_modules/mongoose/ind
 import { MongoBinary } from "../App/Neuro-Connect-Code/server/node_modules/mongodb-memory-server/index.js";
 import User from "../App/Neuro-Connect-Code/server/models/User.js";
 import Post from "../App/Neuro-Connect-Code/server/models/Post.js";
+import { passwordError } from "../App/Neuro-Connect-Code/shared/password.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const app = path.join(root, "App", "Neuro-Connect-Code");
@@ -188,7 +189,7 @@ try {
     accounts = ["doctor", "student"].map((role) => ({
       role,
       email: role + "@neuroconnect.test",
-      password: randomBytes(18).toString("base64url"),
+      password: randomBytes(18).toString("base64url") + "1!",
     }));
     await fs.writeFile(accountPath, JSON.stringify(accounts, null, 2) + "\n", {
       mode: 0o600,
@@ -199,6 +200,13 @@ try {
     if (!["student", "doctor"].includes(account.role)) continue;
     let user = await User.findOne({ email: account.email });
     if (!user) {
+      // The local database may have been recreated from an older demo file.
+      if (passwordError(account.password)) {
+        account.password = randomBytes(18).toString("base64url") + "1!";
+        await fs.writeFile(accountPath, JSON.stringify(accounts, null, 2) + "\n", {
+          mode: 0o600,
+        });
+      }
       user = await User.create({
         name: "Demo " + account.role[0].toUpperCase() + account.role.slice(1),
         ...account,

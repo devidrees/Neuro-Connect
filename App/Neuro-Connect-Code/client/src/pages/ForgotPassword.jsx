@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Fingerprint, Check } from 'lucide-react';
 import { browserSupportsWebAuthn, startAuthentication } from '@simplewebauthn/browser';
 import axios from '../api';
+import { MIN_PASSWORD_LENGTH, passwordError, passwordHint } from '../../../shared/password.js';
 
 const field = 'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-3 focus:ring-2 focus:ring-emerald-500 focus:border-transparent';
 const action = 'block text-center w-full py-3 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold';
@@ -33,6 +34,11 @@ export default function ForgotPassword() {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const password = fields.get('password');
+    const message = passwordError(password);
+    if (message) {
+      setError(message);
+      return;
+    }
     if (password !== fields.get('confirmPassword')) {
       setError('Passwords do not match.');
       return;
@@ -86,11 +92,12 @@ export default function ForgotPassword() {
                 <input type="hidden" name="email" autoComplete="username" value={account} />
                 <label className="block">New password
                   <input name="password" type="password" required autoComplete="new-password"
-                    minLength={15} placeholder="At least 15 characters" className={field} />
+                    minLength={MIN_PASSWORD_LENGTH} aria-describedby="password-hint" className={field} />
                 </label>
+                <p id="password-hint" className="font-normal text-gray-600">{passwordHint}</p>
                 <label className="block">Confirm new password
                   <input name="confirmPassword" type="password" required autoComplete="new-password"
-                    minLength={15} className={field} />
+                    minLength={MIN_PASSWORD_LENGTH} className={field} />
                 </label>
                 <button type="submit" className={action} disabled={busy}>{busy ? 'Updating…' : 'Reset password'}</button>
               </form>

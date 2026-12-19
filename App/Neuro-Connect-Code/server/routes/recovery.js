@@ -16,6 +16,7 @@ import {
   sessionToken,
 } from "../middleware/auth.js";
 import { allowOrigin } from "../config.js";
+import { passwordError } from "../../shared/password.js";
 
 const router = express.Router();
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -304,14 +305,8 @@ router.post(
   site,
   wrap(async (req, res) => {
     const password = req.body?.password;
-    if (
-      typeof password !== "string" ||
-      password.trim().length < 15 ||
-      Buffer.byteLength(password) > 72
-    )
-      return res
-        .status(400)
-        .json({ message: "Use at least 15 characters and at most 72 bytes." });
+    const message = passwordError(password);
+    if (message) return res.status(400).json({ message });
     const grant = parse(req.headers.cookie || "")[cookie()];
     if (!grant || !/^[a-f0-9]{24}\.[a-f0-9]{64}$/.test(grant))
       return invalid(res);

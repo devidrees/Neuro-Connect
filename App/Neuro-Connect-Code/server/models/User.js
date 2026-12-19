@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
+import { MIN_PASSWORD_LENGTH, passwordError } from "../../shared/password.js";
 
 const userSchema = new mongoose.Schema(
   {
@@ -18,7 +19,7 @@ const userSchema = new mongoose.Schema(
     password: {
       type: String,
       required: true,
-      minlength: 6,
+      minlength: MIN_PASSWORD_LENGTH,
     },
     role: {
       type: String,
@@ -108,7 +109,11 @@ userSchema.index(
   { unique: true, partialFilterExpression: { role: "admin" } },
 );
 
-export const hashPassword = (password) => bcrypt.hash(password, 12);
+export const hashPassword = (password) => {
+  const message = passwordError(password);
+  if (message) throw new Error(message);
+  return bcrypt.hash(password, 12);
+};
 
 userSchema.pre("save", async function () {
   if (!this.isModified("password")) return;

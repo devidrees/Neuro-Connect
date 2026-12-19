@@ -31,7 +31,7 @@ export async function prepareAdmin() {
     adminSetupPending: true,
     verificationStatus: "approved",
   };
-  const unusablePassword = randomBytes(32).toString("hex");
+  const unusablePassword = randomBytes(32).toString("hex") + "1!";
   if (!existing) {
     await User.create({ ...fields, password: unusablePassword });
     return;

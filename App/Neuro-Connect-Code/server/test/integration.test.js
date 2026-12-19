@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { createHash, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { io as connect } from "socket.io-client";
 import { createApplication } from "../app.js";
@@ -26,7 +27,14 @@ let mongo,
   anonymous,
   studentSocket,
   doctorSocket;
-const password = "Synthetic-test-password!";
+const password = "sample1!";
+const invalidPasswords = [
+  "short1!",
+  "example!",
+  "example1",
+  "abc def1",
+  "é".repeat(36) + "1!",
+];
 const adminAddress = "admin@example.test";
 const setupCode = randomBytes(32).toString("hex");
 const credentials = (role, email) => ({
@@ -210,7 +218,8 @@ test("only the invited admin can activate once, including concurrent submissions
     (await activate({ email: "somebody@example.test" })).status,
     403,
   );
-  assert.equal((await activate({ password: "short" })).status, 400);
+  for (const value of invalidPasswords)
+    assert.equal((await activate({ password: value })).status, 400);
   const expiry = process.env.ADMIN_SETUP_EXPIRES_AT;
   process.env.ADMIN_SETUP_EXPIRES_AT = new Date(0).toISOString();
   assert.equal((await activate()).status, 403);
@@ -280,17 +289,13 @@ test("registration normalizes emails, hashes passwords and rejects admin escalat
     ).status,
     400,
   );
-  assert.equal(
-    (
-      await api("/api/auth/register", {
-        body: {
-          ...credentials("student", "weak@example.test"),
-          password: "short",
-        },
-      })
-    ).status,
-    400,
-  );
+  for (const value of invalidPasswords) {
+    const body = {
+      ...credentials("student", "weak@example.test"),
+      password: value,
+    };
+    assert.equal((await api("/api/auth/register", { body })).status, 400);
+  }
   const result = await api("/api/auth/register", {
     body: credentials("student", "  STUDENT@EXAMPLE.TEST  "),
   });
@@ -804,7 +809,20 @@ test("AI missing credentials fail gracefully, malformed input and IDs do not cra
 });
 
 const site = "https://neuro-connect.example.test";
-const replacement = "Another synthetic password!";
+const replacement = "change2#";
+test("previously registered passwords remain valid for sign-in", async () => {
+  const email = "existing@example.test";
+  await User.create(credentials("student", email));
+  const legacy = "previouspassword";
+  await User.updateOne(
+    { email },
+    { $set: { password: await bcrypt.hash(legacy, 10) } },
+  );
+  const result = await api("/api/auth/login", {
+    body: { email, password: legacy },
+  });
+  assert.equal(result.status, 200);
+});
 const passRequest = (path, body = {}, token, origin = site) =>
   api("/api/auth/passkey" + path, { token, body, headers: { Origin: origin } });
 
@@ -943,7 +961,8 @@ test("passkey recovery is account-bound, expires, runs once and revokes every lo
   const another = await login(password);
   assert.equal((await reset(email, await seedGrant(email, -1000))).status, 400);
   const cookie = await seedGrant(email);
-  assert.equal((await reset(email, cookie, "weak")).status, 400);
+  for (const value of invalidPasswords)
+    assert.equal((await reset(email, cookie, value)).status, 400);
   assert.equal((await reset(adminAddress, cookie)).status, 400);
   assert.equal((await reset(email, cookie + "a")).status, 400);
   assert.equal(

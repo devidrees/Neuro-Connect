@@ -2,18 +2,13 @@ import "./config.js";
 import mongoose from "mongoose";
 import User from "./models/User.js";
 import { validateConfig, adminEmail } from "./config.js";
+import { passwordError } from "../shared/password.js";
 try {
   validateConfig();
   const { ADMIN_PASSWORD, ADMIN_NAME = "Administrator" } = process.env;
-  if (
-    !adminEmail() ||
-    !ADMIN_PASSWORD ||
-    ADMIN_PASSWORD.trim().length < 15 ||
-    Buffer.byteLength(ADMIN_PASSWORD) > 72
-  )
-    throw new Error(
-      "Set ADMIN_EMAIL and ADMIN_PASSWORD (at least 15 characters, at most 72 bytes)",
-    );
+  if (!adminEmail()) throw new Error("Set ADMIN_EMAIL.");
+  const message = passwordError(ADMIN_PASSWORD);
+  if (message) throw new Error("Set ADMIN_PASSWORD. " + message);
   await mongoose.connect(process.env.MONGODB_URI);
   await User.init();
   if (await User.exists({ $or: [{ email: adminEmail() }, { role: "admin" }] }))

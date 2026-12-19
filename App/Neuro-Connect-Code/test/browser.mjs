@@ -19,7 +19,7 @@ process.env.ADMIN_SETUP_EXPIRES_AT = new Date(
 delete process.env.GEMINI_API_KEY;
 delete process.env.GEMINI_MODEL;
 let mongo, browser, server, io;
-const password = "Browser-synthetic-only!";
+const password = "sample1!";
 const errors = [];
 let checks = 0;
 function pass(name) {
@@ -101,6 +101,10 @@ try {
   await admin.goto(base + "/admin/setup#" + setupCode);
   await expect(admin).toHaveURL(base + "/admin/setup");
   await admin.locator("#email").fill(process.env.ADMIN_EMAIL);
+  await admin.locator("#password").fill("example!");
+  await admin.locator("#confirmPassword").fill("example!");
+  await admin.locator("button[type=submit]").click();
+  await expect(admin.getByRole("alert")).toContainText("at least one number");
   await admin.locator("#password").fill(password);
   await admin.locator("#confirmPassword").fill(password);
   await admin.locator("button[type=submit]").click();
@@ -333,7 +337,13 @@ try {
   expect(
     await recovery.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
-  const nextPassword = "Synthetic replacement password";
+  const nextPassword = "change2#";
+  await recovery.getByLabel("New password", { exact: true }).fill("example1");
+  await recovery.getByLabel("Confirm new password").fill("example1");
+  await recovery.getByRole("button", { name: "Reset password" }).click();
+  await expect(recovery.getByRole("alert")).toContainText(
+    "at least one symbol",
+  );
   await recovery.getByLabel("New password", { exact: true }).fill(nextPassword);
   await recovery
     .getByLabel("Confirm new password")
