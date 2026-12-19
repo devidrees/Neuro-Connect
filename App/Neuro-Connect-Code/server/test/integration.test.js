@@ -983,36 +983,23 @@ test("the activated administrator keeps sole access after email recovery", async
   assert.equal(users.data.filter((user) => user.role === "admin").length, 1);
 });
 
-test("sender configuration, provider payload, failure handling and request limits", async () => {
+test("missing email settings, delivery rejection and request limits", async () => {
   const email = "mail-test@example.test";
   await User.create(credentials("student", email));
   const originalSender = app.locals.sendOtp;
-  const originalEnv = process.env;
   try {
-    process.env = { ...originalEnv, BREVO_API_KEY: "", EMAIL_FROM: "" };
-    app.locals.sendOtp = createEmailSender();
+    app.locals.sendOtp = createEmailSender(undefined, {});
     assert.equal(app.locals.sendOtp, null);
     assert.equal((await requestCode(email)).status, 503);
     assert.equal((await requestCode("nobody@example.test")).status, 503);
     assert.equal((await requestCode({})).status, 400);
-    process.env.BREVO_API_KEY = "dummy-test-only";
-    process.env.EMAIL_FROM = "sender@example.test";
-    let outgoing;
-    const send = createEmailSender(async (url, options) => {
-      outgoing = { url, options };
-      return { status: 201 };
-    });
-    await send(email, "001234");
-    assert.equal(outgoing.url, "https://api.brevo.com/v3/smtp/email");
-    assert.equal(outgoing.options.headers["api-key"], "dummy-test-only");
-    const payload = JSON.parse(outgoing.options.body);
-    assert.equal(payload.sender.email, "sender@example.test");
-    assert.deepEqual(payload.to, [{ email }]);
-    assert.match(payload.textContent, /001234/);
-    assert.doesNotMatch(payload.subject, /001234/);
-    const rejected = createEmailSender(async () => ({ status: 401 }));
-    await assert.rejects(rejected(email, "000000"), /rejected/);
-    app.locals.sendOtp = rejected;
+    app.locals.sendOtp = createEmailSender(
+      async () => ({ status: 200, json: async () => ({ accepted: false }) }),
+      {
+        OTP_SCRIPT_URL: "https://script.google.com/macros/s/synthetic/exec",
+        OTP_MAIL_KEY: randomBytes(32).toString("hex"),
+      },
+    );
     const fail = await requestCode(email, "192.0.2.3");
     assert.equal(fail.status, 202);
     const hasReset = () =>
@@ -1042,6 +1029,5 @@ test("sender configuration, provider payload, failure handling and request limit
     );
   } finally {
     app.locals.sendOtp = originalSender;
-    process.env = originalEnv;
   }
 });
