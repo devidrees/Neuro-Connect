@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Brain, User, Mail, Lock, GraduationCap, FileText, Upload } from 'lucide-react';
+import { Brain, User, Mail, Lock, GraduationCap, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { MIN_PASSWORD_LENGTH, passwordError, passwordHint } from '../../../shared/password.js';
 
@@ -81,7 +81,7 @@ const Register = () => {
       } else {
         setError(result.message);
       }
-    } catch (error) {
+    } catch {
       setError('An unexpected error occurred');
     } finally {
       setLoading(false);

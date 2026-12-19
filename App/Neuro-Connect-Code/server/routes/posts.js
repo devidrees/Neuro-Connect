@@ -1,17 +1,11 @@
 import express from "express";
 import { upload, saveUpload } from "../uploads.js";
-import path from "path";
-import { fileURLToPath } from "url";
-import { dirname } from "path";
 import Post from "../models/Post.js";
 import {
   authenticate,
   authorize,
   requireActiveDoctor,
 } from "../middleware/auth.js";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 const router = express.Router();
 router.use(authenticate, requireActiveDoctor);
@@ -22,6 +16,25 @@ function visiblePost(post) {
   const data = post.toObject();
   data.comments = data.comments.filter((comment) => !comment.hidden);
   return data;
+}
+
+function postError(res, error) {
+  const invalid = ["CastError", "ValidationError"].includes(error.name);
+  return res.status(error.status || (invalid ? 400 : 500)).json({
+    message: error.status ? error.message : "Unable to process post",
+  });
+}
+
+function withProfiles(query) {
+  return query
+    .populate("author", "name specialization profileImage")
+    .populate("comments.user", "name profileImage");
+}
+
+async function sendUpdatedPost(res, id) {
+  const post = await withProfiles(Post.findOne({ _id: id, isActive: true }));
+  if (!post) return res.status(404).json({ message: "Post not found" });
+  return res.json(visiblePost(post));
 }
 
 // Create post (doctors only)
@@ -60,80 +73,33 @@ router.post(
       const post = new Post(postData);
       await post.save();
 
-      const populatedPost = await Post.findOne({
-        _id: post._id,
-        isActive: true,
-      })
-        .populate("author", "name specialization profileImage")
-        .populate("comments.user", "name profileImage");
+      const populatedPost = await withProfiles(
+        Post.findOne({ _id: post._id, isActive: true }),
+      );
 
       res.status(201).json({
         message: "Post created successfully",
         post: populatedPost,
       });
     } catch (error) {
-      res
-        .status(
-          error.status ||
-            (error.name === "CastError" || error.name === "ValidationError"
-              ? 400
-              : 500),
-        )
-        .json({
-          message: error.status ? error.message : "Unable to process post",
-        });
+      postError(res, error);
     }
   },
 );
 
-// Get all posts
-router.get("/", authenticate, async (req, res) => {
+async function listPosts(req, res) {
   try {
-    const posts = await Post.find({ isActive: true })
-      .populate("author", "name specialization profileImage")
-      .populate("comments.user", "name profileImage")
-      .sort({ createdAt: -1 });
-
+    const filter = { isActive: true };
+    if (req.params.doctorId) filter.author = req.params.doctorId;
+    const posts = await withProfiles(Post.find(filter)).sort({ createdAt: -1 });
     res.json(posts.map(visiblePost));
   } catch (error) {
-    res
-      .status(
-        error.status ||
-          (error.name === "CastError" || error.name === "ValidationError"
-            ? 400
-            : 500),
-      )
-      .json({
-        message: error.status ? error.message : "Unable to process post",
-      });
+    postError(res, error);
   }
-});
+}
 
-// Get posts by a specific doctor
-router.get("/doctor/:doctorId", authenticate, async (req, res) => {
-  try {
-    const posts = await Post.find({
-      isActive: true,
-      author: req.params.doctorId,
-    })
-      .populate("author", "name specialization profileImage")
-      .populate("comments.user", "name profileImage")
-      .sort({ createdAt: -1 });
-
-    res.json(posts.map(visiblePost));
-  } catch (error) {
-    res
-      .status(
-        error.status ||
-          (error.name === "CastError" || error.name === "ValidationError"
-            ? 400
-            : 500),
-      )
-      .json({
-        message: error.status ? error.message : "Unable to process post",
-      });
-  }
-});
+router.get("/", authenticate, listPosts);
+router.get("/doctor/:doctorId", authenticate, listPosts);
 
 // Like/Unlike post
 router.post("/:postId/like", authenticate, async (req, res) => {
@@ -157,24 +123,9 @@ router.post("/:postId/like", authenticate, async (req, res) => {
 
     await post.save();
 
-    const populatedPost = await Post.findOne({ _id: post._id, isActive: true })
-      .populate("author", "name specialization profileImage")
-      .populate("comments.user", "name profileImage");
-
-    if (!populatedPost)
-      return res.status(404).json({ message: "Post not found" });
-    res.json(visiblePost(populatedPost));
+    await sendUpdatedPost(res, post._id);
   } catch (error) {
-    res
-      .status(
-        error.status ||
-          (error.name === "CastError" || error.name === "ValidationError"
-            ? 400
-            : 500),
-      )
-      .json({
-        message: error.status ? error.message : "Unable to process post",
-      });
+    postError(res, error);
   }
 });
 
@@ -201,24 +152,9 @@ router.post("/:postId/comment", authenticate, async (req, res) => {
 
     await post.save();
 
-    const populatedPost = await Post.findOne({ _id: post._id, isActive: true })
-      .populate("author", "name specialization profileImage")
-      .populate("comments.user", "name profileImage");
-
-    if (!populatedPost)
-      return res.status(404).json({ message: "Post not found" });
-    res.json(visiblePost(populatedPost));
+    await sendUpdatedPost(res, post._id);
   } catch (error) {
-    res
-      .status(
-        error.status ||
-          (error.name === "CastError" || error.name === "ValidationError"
-            ? 400
-            : 500),
-      )
-      .json({
-        message: error.status ? error.message : "Unable to process post",
-      });
+    postError(res, error);
   }
 });
 

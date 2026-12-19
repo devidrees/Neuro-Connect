@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Send, Paperclip, Image, ArrowLeft, User, MessageCircle } from 'lucide-react';
+import { Send, Paperclip, ArrowLeft, User, MessageCircle } from 'lucide-react';
 import io from 'socket.io-client';
 import axios, { SOCKET_ORIGIN } from '../api';
 import { PrivateImage, PrivateLink, downloadPrivate } from '../components/PrivateFile';

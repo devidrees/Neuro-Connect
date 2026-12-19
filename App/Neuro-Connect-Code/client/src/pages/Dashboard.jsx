@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Calendar, MessageCircle, FileText, Users, Clock, CheckCircle, XCircle } from 'lucide-react';
+import { Calendar, MessageCircle, FileText, Clock, CheckCircle, XCircle } from 'lucide-react';
 import axios from '../api';
 import RecoveryPasskey from '../components/RecoveryPasskey';
 

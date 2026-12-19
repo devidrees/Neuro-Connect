@@ -6,7 +6,7 @@ The original public repository contained a MongoDB Atlas URI in server/server.js
 
 Treat all of these as compromised. Revoke the old Gemini key, replace the Atlas database user's password or create a new restricted database user, and generate a new random JWT_SECRET. Reset or disable any accounts created with the old seed passwords and invalidate old sessions. Review provider access logs for misuse. No exposed credential was used to connect to a database or an AI provider during this work.
 
-Removing values from the new branch does not remove them from Git history, the existing main branch, forks or caches. Rotate credentials even if history is later cleaned. No history rewrite or force push was performed.
+Earlier commits, forks and caches can still contain exposed values. Rotate credentials even if history is later cleaned.
 
 ## Private files and identity
 

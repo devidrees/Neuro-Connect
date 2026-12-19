@@ -4,12 +4,12 @@ services:
     runtime: node
     plan: free
     region: singapore
-    branch: deployment-production
+    branch: main
     rootDir: App/Neuro-Connect-Code
     buildCommand: npm ci --include=dev && npm ci --prefix server --omit=dev && npm run build
     startCommand: npm start --prefix server
     healthCheckPath: /api/health
-    autoDeployTrigger: off
+    autoDeployTrigger: checksPass
     envVars:
       - key: NODE_VERSION
         value: 22.22.0

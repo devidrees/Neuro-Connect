@@ -5,7 +5,6 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createApplication } from "../server/app.js";
 import { prepareAdmin } from "../server/adminSetup.js";
-import Session from "../server/models/Session.js";
 process.env.NODE_ENV = "production";
 process.env.JWT_SECRET = randomBytes(48).toString("hex");
 const setupCode = randomBytes(32).toString("hex");

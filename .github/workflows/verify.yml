@@ -1,8 +1,9 @@
 name: Verify application
 on:
   pull_request:
+    branches: [main]
   push:
-    branches: [deployment-production]
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -28,7 +29,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: App/Neuro-Connect-Code
       - run: npm run test:browser
-        working-directory: App/Neuro-Connect-Code
       - run: npm audit --audit-level=low
         working-directory: App/Neuro-Connect-Code
       - run: npm audit --audit-level=low

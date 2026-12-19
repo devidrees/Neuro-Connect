@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { 
@@ -9,11 +9,7 @@ import {
   Clock, 
   FileText, 
   Heart, 
-  Plus,
-  User,
-  Mail,
-  Award,
-  MapPin
+  Award
 } from 'lucide-react';
 import axios from '../api';
 import { PrivateImage } from '../components/PrivateFile';

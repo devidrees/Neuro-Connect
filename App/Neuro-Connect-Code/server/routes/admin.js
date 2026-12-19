@@ -11,6 +11,19 @@ import { verificationReasons } from "../../shared/admin.js";
 
 const router = express.Router();
 
+function adminError(res, error) {
+  const invalid = ["CastError", "ValidationError"].includes(error.name);
+  return res.status(invalid ? 400 : 500).json({
+    message: "Unable to process administrator request",
+  });
+}
+
+function reviewConflict(res) {
+  return res.status(409).json({
+    message: "This application has changed. Refresh and try again.",
+  });
+}
+
 // Get all pending doctors
 router.get(
   "/doctors/pending",
@@ -25,13 +38,7 @@ router.get(
 
       res.json(pendingDoctors);
     } catch (error) {
-      res
-        .status(
-          error.name === "CastError" || error.name === "ValidationError"
-            ? 400
-            : 500,
-        )
-        .json({ message: "Unable to process administrator request" });
+      adminError(res, error);
     }
   },
 );
@@ -45,13 +52,7 @@ router.get("/doctors", authenticate, authorize("admin"), async (req, res) => {
 
     res.json(doctors);
   } catch (error) {
-    res
-      .status(
-        error.name === "CastError" || error.name === "ValidationError"
-          ? 400
-          : 500,
-      )
-      .json({ message: "Unable to process administrator request" });
+    adminError(res, error);
   }
 });
 
@@ -63,13 +64,7 @@ router.get("/users", authenticate, authorize("admin"), async (req, res) => {
       .sort({ createdAt: -1 });
     res.json(users);
   } catch (error) {
-    res
-      .status(
-        error.name === "CastError" || error.name === "ValidationError"
-          ? 400
-          : 500,
-      )
-      .json({ message: "Unable to process administrator request" });
+    adminError(res, error);
   }
 });
 
@@ -86,7 +81,7 @@ router.patch(
           .status(400)
           .json({ message: "Select a valid review reason." });
       if (!["approved", "rejected"].includes(status))
-        return res.status(400).json({ message: "Invalid verification status" }); // 'approved' or 'rejected'
+        return res.status(400).json({ message: "Invalid verification status" });
 
       const doctor = await User.findById(req.params.doctorId);
 
@@ -98,11 +93,7 @@ router.patch(
         doctor.verificationStatus === status ||
         (previous !== undefined && previous !== doctor.verificationStatus)
       )
-        return res
-          .status(409)
-          .json({
-            message: "This application has changed. Refresh and try again.",
-          });
+        return reviewConflict(res);
       const update = {
         verificationStatus: status,
         verificationDate: new Date(),
@@ -142,19 +133,8 @@ router.patch(
         },
       });
     } catch (error) {
-      if (error.status === 409)
-        return res
-          .status(409)
-          .json({
-            message: "This application has changed. Refresh and try again.",
-          });
-      res
-        .status(
-          error.name === "CastError" || error.name === "ValidationError"
-            ? 400
-            : 500,
-        )
-        .json({ message: "Unable to process administrator request" });
+      if (error.status === 409) return reviewConflict(res);
+      adminError(res, error);
     }
   },
 );
@@ -218,13 +198,7 @@ router.get("/stats", authenticate, authorize("admin"), async (req, res) => {
       pendingDoctors,
     });
   } catch (error) {
-    res
-      .status(
-        error.name === "CastError" || error.name === "ValidationError"
-          ? 400
-          : 500,
-      )
-      .json({ message: "Unable to process administrator request" });
+    adminError(res, error);
   }
 });
 

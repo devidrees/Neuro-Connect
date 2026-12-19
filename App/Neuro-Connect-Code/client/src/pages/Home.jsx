@@ -1,6 +1,5 @@
-import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Brain, MessageCircle, Users, Calendar, Shield, Heart } from 'lucide-react';
+import { Users, Calendar, Shield, Heart } from 'lucide-react';
 
 const Home = () => {
   const navigate = useNavigate();

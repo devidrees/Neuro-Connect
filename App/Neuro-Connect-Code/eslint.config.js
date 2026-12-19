@@ -5,7 +5,7 @@ export default [
   { ignores: ["**/node_modules/**", "**/dist/**"] },
   {
     ...js.configs.recommended,
-    files: ["**/*.{js,jsx}"],
+    files: ["**/*.{js,jsx,mjs}"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
@@ -14,9 +14,19 @@ export default [
     },
     plugins: { "react-hooks": hooks },
     rules: {
-      "no-unused-vars": "off",
+      "no-unused-vars": ["error", { argsIgnorePattern: "^_", ignoreRestSiblings: true }],
       "react-hooks/rules-of-hooks": "error",
       "no-empty": ["error", { allowEmptyCatch: true }],
+    },
+  },
+  {
+    files: ["**/*.jsx"],
+    // Core ESLint does not count component names in JSX as references.
+    rules: {
+      "no-unused-vars": [
+        "error",
+        { varsIgnorePattern: "^[A-Z]", argsIgnorePattern: "^[_A-Z]" },
+      ],
     },
   },
 ];

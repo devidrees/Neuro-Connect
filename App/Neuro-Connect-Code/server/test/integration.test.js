@@ -1,6 +1,5 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createHash, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
@@ -728,6 +727,24 @@ test("doctor posts, protected images, likes and comments", async () => {
     (await api("/api/users/dashboard", { token: doctor.token })).data.posts,
     1,
   );
+});
+test("doctor feeds filter authors, limit profile fields and reject invalid IDs", async () => {
+  const byDoctor = (id) =>
+    api("/api/posts/doctor/" + id, { token: student.token });
+
+  const feed = await byDoctor(doctor.id);
+  assert.equal(feed.status, 200);
+  assert.equal(feed.data.length, 1);
+  const [post] = feed.data;
+  assert.equal(post.author._id, doctor.id);
+  assert.equal(post.author.email, undefined);
+  assert.equal(post.comments[0].user._id, student.id);
+  assert.equal(post.comments[0].user.email, undefined);
+  assert.deepEqual((await byDoctor(student.id)).data, []);
+
+  const invalid = await byDoctor("invalid-id");
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(invalid.data, { message: "Unable to process post" });
 });
 const adminGet = (path, token = admin.token) =>
   api("/api/admin/" + path, { token });

@@ -6,6 +6,7 @@
     "build": "npm run build --prefix App/Neuro-Connect-Code",
     "start": "npm start --prefix App/Neuro-Connect-Code/server",
     "test": "npm test --prefix App/Neuro-Connect-Code/server",
+    "test:browser": "npm run test:browser --prefix App/Neuro-Connect-Code",
     "lint": "npm run lint --prefix App/Neuro-Connect-Code",
     "local": "node scripts/start-local.mjs"
   }

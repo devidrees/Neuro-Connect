@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Brain, Mail, Lock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -52,7 +52,7 @@ const Login = ({ setup = false }) => {
       } else {
         setError(result.message);
       }
-    } catch (error) {
+    } catch {
       setError('An unexpected error occurred');
     } finally {
       setLoading(false);

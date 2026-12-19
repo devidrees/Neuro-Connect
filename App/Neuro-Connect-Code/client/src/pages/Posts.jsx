@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Heart, MessageCircle, Plus, Upload, X } from 'lucide-react';
+import { Heart, MessageCircle, Plus, X } from 'lucide-react';
 import axios from '../api';
 import { PrivateImage } from '../components/PrivateFile';
 
