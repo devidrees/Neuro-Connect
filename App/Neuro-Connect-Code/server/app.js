@@ -95,6 +95,8 @@ export function createApplication() {
   app.locals.broadcastMessage = (id) => broadcast(io, id);
   app.locals.disconnectSession = (id) =>
     io.in("login:" + id).disconnectSockets(true);
+  app.locals.disconnectAccount = (id, version) =>
+    io.in("account:" + id + ":" + version).disconnectSockets(true);
   for (const [prefix, router] of Object.entries({
     auth: authRoutes,
     users: userRoutes,

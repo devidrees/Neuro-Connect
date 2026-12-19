@@ -221,6 +221,8 @@ test("only the invited admin can activate once, including concurrent submissions
   assert.equal(result.data.token, undefined);
   assert.equal(result.data.user.password, undefined);
   assert.equal(result.data.user.adminSetupPending, undefined);
+  assert.ok(result.data.recoveryCode);
+  assert.equal(result.data.user.recoveryCodeHash, undefined);
   assert.match(
     result.headers.get("set-cookie"),
     /__Host-neuro-session=.*HttpOnly; Secure; SameSite=Strict/,
@@ -798,4 +800,97 @@ test("AI missing credentials fail gracefully, malformed input and IDs do not cra
     (await api("/api/admin/stats", { token: admin.token })).data.totalUsers,
     4,
   );
+});
+
+test("password recovery replaces codes once, invalidates every session and disconnects chat", async () => {
+  const email = "recover@example.test";
+  const replacement = "Another synthetic password!";
+  const reset = (code, address = email, nextPassword = replacement) =>
+    api("/api/auth/reset-password", {
+      body: { email: address, code, password: nextPassword },
+    });
+  const signup = await api("/api/auth/register", {
+    body: credentials("student", email),
+  });
+  const first = signup.data.recoveryCode;
+  assert.ok(first);
+  const login = (password) =>
+    api("/api/auth/login", { body: { email, password } });
+  const another = await login(password);
+  assert.equal(another.data.recoveryCode, undefined);
+  assert.equal(another.data.user.recoveryCodeHash, undefined);
+  const record = await User.findOne({ email }).select("+recoveryCodeHash");
+  assert.equal(
+    record.recoveryCodeHash,
+    createHash("sha256").update(first.replaceAll("-", "")).digest("hex"),
+  );
+  assert.equal(
+    (await api("/api/auth/me", { token: signup.token })).data.recoveryCodeHash,
+    undefined,
+  );
+  const rotate = (password, token) =>
+    api("/api/auth/recovery-code", { token, body: { password } });
+  assert.equal((await rotate(password)).status, 401);
+  assert.equal((await rotate("incorrect", signup.token)).status, 403);
+  const code = (await rotate(password, signup.token)).data.recoveryCode;
+  assert.ok(code && code !== first);
+  const invalid = await reset(first);
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(
+    (await reset(code, "unknown@example.test")).data,
+    invalid.data,
+  );
+  assert.deepEqual((await reset(code, adminAddress)).data, invalid.data);
+  assert.equal((await reset(code, email, "weak")).status, 400);
+  const socket = await socketFor(signup.token);
+  const disconnected = wait(socket, "disconnect");
+  const attempts = await Promise.all([
+    reset(code.toUpperCase(), "  RECOVER@example.test "),
+    reset(code),
+  ]);
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [204, 400]);
+  await disconnected;
+  assert.equal((await reset(code)).status, 400);
+  for (const token of [another.token, signup.token]) {
+    assert.equal((await api("/api/auth/me", { token })).status, 401);
+  }
+  assert.equal((await login(password)).status, 401);
+  const current = await login(replacement);
+  assert.equal(current.status, 200);
+  assert.ok(current.data.recoveryCode && current.data.recoveryCode !== code);
+  assert.equal(
+    (await api("/api/auth/me", { token: current.token })).status,
+    200,
+  );
+  assert.equal(
+    (await api("/api/admin/stats", { token: current.token })).status,
+    403,
+  );
+});
+
+test("existing administrator receives a code on login and keeps sole access after recovery", async () => {
+  await User.updateOne(
+    { email: adminAddress },
+    { $unset: { recoveryCodeHash: 1, sessionVersion: 1 } },
+  );
+  const login = (password) =>
+    api("/api/auth/login", { body: { email: adminAddress, password } });
+  const first = await login(password);
+  const code = first.data.recoveryCode;
+  assert.ok(code);
+  const changed = "Replacement synthetic admin password";
+  const response = await api("/api/auth/reset-password", {
+    body: { email: adminAddress, code, password: changed },
+  });
+  assert.equal(response.status, 204);
+  assert.equal(
+    (await api("/api/admin/users", { token: first.token })).status,
+    401,
+  );
+  const newLogin = await login(changed);
+  assert.equal(newLogin.data.user.role, "admin");
+  const users = await api("/api/admin/users", { token: newLogin.token });
+  assert.equal(users.status, 200);
+  assert.equal(users.data.filter((user) => user.role === "admin").length, 1);
+  assert.ok(users.data.every((user) => user.recoveryCodeHash === undefined));
 });

@@ -251,6 +251,58 @@ try {
     await student.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
   pass("mobile home layout remains within the viewport");
+  const recovery = await createPage();
+  const address = "recovery@example.test";
+  await register(recovery, "Synthetic Recovery", address);
+  const showCode = async () => {
+    await recovery.getByRole("button", { name: "Show recovery code" }).click();
+    const code = await recovery
+      .locator("section[aria-label='Password recovery'] code")
+      .innerText();
+    await recovery.getByRole("button", { name: "I’ve saved it" }).click();
+    return code;
+  };
+  const initial = await showCode();
+  await recovery
+    .locator("summary")
+    .filter({ hasText: "Password recovery" })
+    .click();
+  await recovery.getByLabel("Current password").fill(password);
+  await recovery.getByRole("button", { name: "Generate new code" }).click();
+  const code = await showCode();
+  expect(code).not.toBe(initial);
+  await recovery.getByRole("button", { name: "Logout", exact: true }).click();
+  await expect(recovery).toHaveURL(base + "/");
+  await recovery.setViewportSize({ width: 390, height: 844 });
+  await recovery.goto(base + "/login");
+  await recovery.locator("#email").fill(address);
+  await recovery.getByRole("link", { name: "Forgot password?" }).click();
+  await expect(recovery.getByLabel("Email address")).toHaveValue(address);
+  await recovery.getByLabel("Recovery code").fill(code);
+  const nextPassword = "Synthetic replacement password";
+  await recovery.getByLabel("New password", { exact: true }).fill(nextPassword);
+  await recovery
+    .getByLabel("Confirm new password")
+    .fill("Wrong synthetic password");
+  const submitReset = recovery.getByRole("button", { name: "Reset password" });
+  await submitReset.click();
+  await expect(recovery.getByRole("alert")).toHaveText(
+    "Passwords do not match.",
+  );
+  await recovery.getByLabel("Confirm new password").fill(nextPassword);
+  await submitReset.click();
+  await expect(
+    recovery.getByRole("heading", { name: "Password updated" }),
+  ).toBeVisible();
+  await recovery.getByRole("link", { name: "Sign in", exact: true }).click();
+  await recovery.locator("#email").fill(address);
+  await recovery.locator("#password").fill(nextPassword);
+  await recovery.getByRole("button", { name: "Sign In", exact: true }).click();
+  await expect(recovery).toHaveURL(base + "/dashboard");
+  expect(await showCode()).not.toBe(code);
+  pass(
+    "mobile forgot-password flow, code replacement, confirmation, re-login and new code",
+  );
   fs.mkdirSync("test-results", { recursive: true });
   await student.screenshot({
     path: "test-results/mobile-home.png",

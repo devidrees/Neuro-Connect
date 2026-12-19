@@ -28,6 +28,12 @@ The setup form removes the fragment from browser history and accepts one new pas
 
 The server issues signed JWTs in HttpOnly, SameSite=Strict cookies with Secure and the __Host- prefix in production. Administrator sessions last 30 minutes and other sessions last two hours. API and Socket.IO access checks require valid issuer, audience, subject, expiration, role and an active login record. Logout removes that record and disconnects the session's sockets. Key rotation invalidates all sessions.
 
+## Password recovery
+
+Registration, administrator activation and the next password login for an account without a code issue a random 128-bit recovery code. Save it in a password manager. The app shows it only during that session for up to five minutes. The database stores its SHA-256 digest. While signed in, open Dashboard → Password recovery and confirm the current password to replace a lost code.
+
+Use Forgot password? on the login page with the account email, saved code and a new password. A successful reset consumes the code, invalidates all earlier sessions and disconnects chat. The next login issues a fresh code. Recovery requires prior enrollment. The application does not send email or issue reset codes based on an email address alone.
+
 ## Operational limits
 
 The server fails to start without MONGODB_URI and a sufficiently long JWT_SECRET. Production origin checks apply to HTTP and Socket.IO. Rate limits, input limits, upload type checks, common binary signature checks and response security headers are enabled. Approved-doctor status and account activity are checked during sensitive operations, including events on an already connected socket.

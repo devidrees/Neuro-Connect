@@ -103,9 +103,17 @@ const Login = ({ setup = false }) => {
             </div>
 
             <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-2">
-                {setup ? 'New password' : 'Password'}
-              </label>
+              <div className="flex items-center justify-between mb-2 text-sm font-medium">
+                <label htmlFor="password" className="text-gray-700">
+                  {setup ? 'New password' : 'Password'}
+                </label>
+                {!setup && (
+                  <Link to="/forgot-password" state={{ email: formData.email }}
+                    className="text-emerald-700 hover:underline">
+                    Forgot password?
+                  </Link>
+                )}
+              </div>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                   <Lock className="h-5 w-5 text-gray-400" />

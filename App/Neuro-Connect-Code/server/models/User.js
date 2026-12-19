@@ -26,6 +26,8 @@ const userSchema = new mongoose.Schema(
       default: "student",
     },
     adminSetupPending: { type: Boolean, select: false },
+    recoveryCodeHash: { type: String, select: false },
+    sessionVersion: { type: Number, default: 0, select: false },
     profileImage: {
       type: String,
       default: "",
